@@ -15,6 +15,7 @@ SetWindowTitle(APP_NAME)
 ConExecute("set vid_mode 8")
 ConExecute("set vid_resizable 3")
 
+---@diagnostic disable-next-line: lowercase-global
 launch = { }
 SetMainObject(launch)
 jit.opt.start('maxtrace=4000','maxmcode=8192')
@@ -288,7 +289,6 @@ end
 function launch:DownloadPage(url, callback, params)
 	if callback then callback(nil, "External downloads are not available in evryBuild. Use a local build code or the local database exporter.") end
 end
-
 -- Starts UpdateCheck in the background: "check" compares with the latest release, "download" stages its files.
 function launch:RunUpdateScript(mode, background)
 	if self.updateCheckRunning or not self.updateSource or self.devMode then

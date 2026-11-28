@@ -1,6 +1,11 @@
 -- Compatibility facade: official account authentication/import is not part of evryBuild.
 local message = "Official account access is not available in evryBuild. Use LocalExile or local build files."
-local PoEAPIClass = newClass("PoEAPI", function(self) self.ERROR_NO_AUTH = message end)
+---@class PoEAPI
+local PoEAPIClass = newClass("PoEAPI")
+function PoEAPIClass:PoEAPI()
+	self.ERROR_NO_AUTH = message
+	return self
+end
 function PoEAPIClass:ResetDetails()
 	self.authToken, self.refreshToken, self.tokenExpiry = nil, nil, nil
 end

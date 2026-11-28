@@ -13120,7 +13120,7 @@
 "LifeAndManaOnHitSeparatedImplicitMarakethClaw3":["Grants 38 Life per Enemy Hit","Grants 14 Mana per Enemy Hit"],
 "LifeAndReducedFireResistanceUnique__1":["(30-40)% increased maximum Life and reduced Fire Resistance"],
 "LifeCostAsManaCostUnique__1":["Skills gain a Base Life Cost equal to 100% of Base Mana Cost"],
-"LifeDegenerationGracePeriodPer10SecondsUnique__1":["Lose 500.00 Life per second"],
+"LifeDegenerationGracePeriodPer10SecondsUnique__1":["Lose 500 Life per second"],
 "LifeDegenerationGracePeriodUnique__1":["Lose 500 Life per second"],
 "LifeEnergyShieldRecoveryRateUnique__1":["(20-30)% reduced Recovery rate of Life and Energy Shield"],
 "LifeFlaskPassiveChargeGainOnLowLifeUnique__1":["While on Low Life, Life Flasks gain (3-6) Charges every 3 seconds"],
