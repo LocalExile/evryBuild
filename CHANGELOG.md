@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 - 2026-11-28
+
+- Support LocalExile 3.29.3c and 3.29.3d game data: accept `3.29.3b`, `3.29.3c`, and `3.29.3d` passive graphs, read client tables, `item_types`, and passive graphs directly from `data/client.db` (with automatic fallback to legacy `data/tables/*.json`, `item-types.json`, and `passive-skill-graphs.json`), load enabled tattoos from sibling `world.db` (`tattoo_effects`), and detect release server versions in `app/GameServer.Gateway.dll` (#11).
+- Sync upstream Path of Building through pre-3.30 commit `a69391d6d` (`SimpleGraphic-v2.5.6`), bringing in the PoE 3.29.3 data export, 3.29 unique/mechanic fixes (Pearl of Tsoatha, Baleful Dominion, Gaze of the Lich, Mercenary mods, Vestigial implicits, Conjoined Spire, Mana-Infused Staff), pre-2.67 saved item roll fixes, and calculation/pathfinding performance improvements while staying strictly on PoE 3.29 (#11).
+
 ## 1.1.0 - 2026-11-26
 
 - Support LocalExile's split relational save layout (`characters.db` + read-only `auth.db`, columnar `account_characters`, `character_saves` + child tables + `items`/`item_mods`, and `world.db` unique catalogue including `own_implicits`) alongside legacy `saves.db` and pre-migration split databases, with exact missing-table/column diagnostics (#8, #9).
