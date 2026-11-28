@@ -99,7 +99,7 @@ def create_manifest(version: str | None = None, replace: bool = False) -> None:
                 continue
             if exclude_files and _exclude_file(exclude_files, path):
                 continue
-            if exclude_dirs and _exclude_directory(exclude_dirs, path):
+            if exclude_dirs and len(path.parts) > 1 and _exclude_directory(exclude_dirs, path):
                 continue
             data = path.read_bytes()
             # Normalize line endings for non-binary files in case they were accidentally mixed

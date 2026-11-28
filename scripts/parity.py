@@ -272,8 +272,8 @@ def export(database, data, xml):
 
 def run(localexile, build, build_probe=True):
     localexile = Path(localexile).resolve()
-    if not (localexile / 'data/tables').is_dir():
-        raise SystemExit(f'{localexile} has no extracted game data in data/tables.')
+    if not (localexile / 'data/client.db').is_file() and not (localexile / 'data/tables').is_dir():
+        raise SystemExit(f'{localexile} has no client.db or extracted game data in data/tables.')
     if not EXPORTER.is_file():
         raise SystemExit('Run scripts/build-exporter.ps1 first.')
     if build_probe:

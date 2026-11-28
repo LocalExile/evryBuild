@@ -11,7 +11,7 @@ describe("evryBuild offline network policy", function()
 		launch.DownloadPage = originalDownloadPage
 	end)
 	it("does not accept or refresh old official-account credentials", function()
-		local api = new("PoEAPI", "old-token", "old-refresh", os.time() + 3600)
+		local api = new("PoEAPI"):PoEAPI("old-token", "old-refresh", os.time() + 3600)
 		assert.is_nil(api.authToken)
 		assert.is_nil(api.refreshToken)
 		local called = false
@@ -23,7 +23,7 @@ describe("evryBuild offline network policy", function()
 		assert.is_true(called)
 	end)
 	it("reports unavailable account import without contacting the official services", function()
-		local api = new("PoEAPI")
+		local api = new("PoEAPI"):PoEAPI()
 		local calls = 0
 		api:FetchAuthToken(function(message)
 			assert.is_string(message)

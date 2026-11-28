@@ -112,10 +112,9 @@ sealed class ItemCatalog
 
     private static Dictionary<int, BaseDefences> LoadDefences(string folder)
     {
-        string path = Path.Combine(folder, "tables", "ArmourTypes.json");
         var result = new Dictionary<int, BaseDefences>();
-        if (!File.Exists(path)) return result;
-        using var d = JsonDocument.Parse(File.ReadAllBytes(path));
+        using var d = ClientData.TryReadTable(folder, "ArmourTypes");
+        if (d is null) return result;
         foreach (var r in d.RootElement.EnumerateArray())
         {
             if (r.GetProperty("BaseItemTypesKey") is not { ValueKind: JsonValueKind.Number } key) continue;
@@ -131,15 +130,13 @@ sealed class ItemCatalog
     }
     private static Dictionary<int, GemType> LoadGems(string folder, bool ruthless)
     {
-        string Table(string n) => Path.Combine(folder, "tables", n + ".json");
         var result = new Dictionary<int, GemType>();
-        string[] needed = ["SkillGems", "GemEffects", "BaseItemTypes", "ItemExperiencePerLevel", "ItemExperienceTypes"];
-        if (needed.Any(n => !File.Exists(Table(n)))) return result;
-        using var g = JsonDocument.Parse(File.ReadAllBytes(Table("SkillGems")));
-        using var e = JsonDocument.Parse(File.ReadAllBytes(Table("GemEffects")));
-        using var b = JsonDocument.Parse(File.ReadAllBytes(Table("BaseItemTypes")));
-        using var x = JsonDocument.Parse(File.ReadAllBytes(Table("ItemExperiencePerLevel")));
-        using var xt = JsonDocument.Parse(File.ReadAllBytes(Table("ItemExperienceTypes")));
+        using var g = ClientData.TryReadTable(folder, "SkillGems");
+        using var e = ClientData.TryReadTable(folder, "GemEffects");
+        using var b = ClientData.TryReadTable(folder, "BaseItemTypes");
+        using var x = ClientData.TryReadTable(folder, "ItemExperiencePerLevel");
+        using var xt = ClientData.TryReadTable(folder, "ItemExperienceTypes");
+        if (g is null || e is null || b is null || x is null || xt is null) return result;
         static int Row(JsonElement r, string name) => r.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : -1;
         // Null or absent means no alternate; row zero remains a real effect, and must not be treated as missing.
         int Effect(JsonElement r, string name) => ruthless && Row(r, name + "Hardmode") is int alternate and >= 0
@@ -198,90 +195,75 @@ sealed class ItemCatalog
     }
     private static (List<BaseType>, string?) Load(string folder, ModCatalog mods)
     {
-        string bases = Path.Combine(folder, "tables", "BaseItemTypes.json"), visuals = Path.Combine(folder, "tables", "ItemVisualIdentity.json");
-        if (!File.Exists(bases) || !File.Exists(visuals)) return ([], $"{bases} is missing: extract the game tables (Tools/PoEDataExtractor)");
-        var components = new Dictionary<string, IReadOnlyList<string>>();
-        var itemTags = new Dictionary<string, IReadOnlyList<string>>();
-        string types = Path.Combine(folder, "item-types.json");
-        if (!File.Exists(types)) return ([], $"{types} is missing: run scripts/dev/extract-data.ps1");
-        using (var doc = JsonDocument.Parse(File.ReadAllBytes(types)))
-            foreach (var t in doc.RootElement.GetProperty("types").EnumerateArray())
-            {
-                components[t.GetProperty("type").GetString()!] =
-                    [.. t.GetProperty("components").EnumerateArray().Take(t.GetProperty("read").GetInt32()).Select(c => c.GetString()!)];
-                // "tags" since 2026-10-20; older files have none (regenerate with ot_components.py --items).
-                if (t.TryGetProperty("tags", out var tg)) itemTags[t.GetProperty("type").GetString()!] = [.. tg.EnumerateArray().Select(x => x.GetString()!)];
-            }
-        List<ushort> visualHashes;
-        using (var doc = JsonDocument.Parse(File.ReadAllBytes(visuals)))
-            visualHashes = [.. doc.RootElement.EnumerateArray().Select(r => (ushort)r.GetProperty("HASH16").GetInt32())];
+        using var basesDoc = ClientData.TryReadTable(folder, "BaseItemTypes");
+        using var visualsDoc = ClientData.TryReadTable(folder, "ItemVisualIdentity");
+        if (basesDoc is null || visualsDoc is null)
+            return ([], $"BaseItemTypes/ItemVisualIdentity data is missing from {folder}: check client.db or extract the game tables.");
+        if (!ClientData.TryReadItemTypes(folder, out var components, out var itemTags))
+            return ([], $"item_types / item-types.json is missing from {folder}: check client.db or run scripts/dev/extract-data.ps1");
+        List<ushort> visualHashes = [.. visualsDoc.RootElement.EnumerateArray().Select(r => (ushort)r.GetProperty("HASH16").GetInt32())];
         var charges = new Dictionary<string, int>();
-        string chargesPath = Path.Combine(folder, "tables", "ComponentCharges.json");
-        if (File.Exists(chargesPath))
+        using (var doc = ClientData.TryReadTable(folder, "ComponentCharges"))
         {
-            using var doc = JsonDocument.Parse(File.ReadAllBytes(chargesPath));
-            foreach (var r in doc.RootElement.EnumerateArray())
-                charges[r.GetProperty("BaseItemTypesKey").GetString() ?? ""] = r.GetProperty("MaxCharges").GetInt32();
+            if (doc is not null)
+                foreach (var r in doc.RootElement.EnumerateArray())
+                    charges[r.GetProperty("BaseItemTypesKey").GetString() ?? ""] = r.GetProperty("MaxCharges").GetInt32();
         }
         // CurrencyItems StackSize by BaseItemTypes row (Orb of Transmutation 40, Scroll of Wisdom 40, Portal Scroll 40 …);
         // only types with a Stack component stack.
         var stackSizes = new Dictionary<int, ushort>();
         var fullStacks = new Dictionary<int, int>();
-        string currencyPath = Path.Combine(folder, "tables", "CurrencyItems.json");
-        if (File.Exists(currencyPath))
+        using (var doc = ClientData.TryReadTable(folder, "CurrencyItems"))
         {
-            using var doc = JsonDocument.Parse(File.ReadAllBytes(currencyPath));
-            foreach (var r in doc.RootElement.EnumerateArray())
-                if (r.GetProperty("BaseItemTypesKey") is { ValueKind: JsonValueKind.Number } b && r.GetProperty("StackSize").GetInt32() is > 1 and var size)
-                {
-                    stackSizes.TryAdd(b.GetInt32(), (ushort)Math.Min(size, ushort.MaxValue));
-                    if (r.GetProperty("FullStack_BaseItemTypesKey") is { ValueKind: JsonValueKind.Number } full) fullStacks.TryAdd(b.GetInt32(), full.GetInt32());
-                }
+            if (doc is not null)
+                foreach (var r in doc.RootElement.EnumerateArray())
+                    if (r.GetProperty("BaseItemTypesKey") is { ValueKind: JsonValueKind.Number } b && r.GetProperty("StackSize").GetInt32() is > 1 and var size)
+                    {
+                        stackSizes.TryAdd(b.GetInt32(), (ushort)Math.Min(size, ushort.MaxValue));
+                        if (r.GetProperty("FullStack_BaseItemTypesKey") is { ValueKind: JsonValueKind.Number } full) fullStacks.TryAdd(b.GetInt32(), full.GetInt32());
+                    }
         }
         var classes = new List<string>();
         var stances = new List<byte>();
-        string classesPath = Path.Combine(folder, "tables", "ItemClasses.json");
-        if (File.Exists(classesPath))
+        using (var doc = ClientData.TryReadTable(folder, "ItemClasses"))
         {
-            using var doc = JsonDocument.Parse(File.ReadAllBytes(classesPath));
-            classes = [.. doc.RootElement.EnumerateArray().Select(r => r.GetProperty("Id").GetString() ?? "")];
-            stances = [.. doc.RootElement.EnumerateArray().Select(r => r.GetProperty("ItemStance") is { ValueKind: JsonValueKind.Number } s ? (byte)s.GetInt32() : (byte)0xff)];
+            if (doc is not null)
+            {
+                classes = [.. doc.RootElement.EnumerateArray().Select(r => r.GetProperty("Id").GetString() ?? "")];
+                stances = [.. doc.RootElement.EnumerateArray().Select(r => r.GetProperty("ItemStance") is { ValueKind: JsonValueKind.Number } s ? (byte)s.GetInt32() : (byte)0xff)];
+            }
         }
         List<string> tagIds = [];
-        string tagsPath = Path.Combine(folder, "tables", "Tags.json");
-        if (File.Exists(tagsPath))
+        using (var doc = ClientData.TryReadTable(folder, "Tags"))
         {
-            using var doc = JsonDocument.Parse(File.ReadAllBytes(tagsPath));
-            tagIds = [.. doc.RootElement.EnumerateArray().Select(r => r.GetProperty("Id").GetString() ?? "")];
+            if (doc is not null)
+                tagIds = [.. doc.RootElement.EnumerateArray().Select(r => r.GetProperty("Id").GetString() ?? "")];
         }
         var rows = new List<BaseType>();
-        using (var doc = JsonDocument.Parse(File.ReadAllBytes(bases)))
+        foreach (var r in basesDoc.RootElement.EnumerateArray())
         {
-            foreach (var r in doc.RootElement.EnumerateArray())
+            string id = r.GetProperty("Id").GetString() ?? "";
+            var itemComponents = components.GetValueOrDefault(id) ?? [];
+            int visual = r.GetProperty("ItemVisualIdentity").GetInt32();
+            rows.Add(new BaseType(rows.Count, id, r.GetProperty("Name").GetString() ?? "", r.GetProperty("HASH32").GetUInt32(),
+                (byte)r.GetProperty("Width").GetInt32(), (byte)r.GetProperty("Height").GetInt32(),
+                visual >= 0 && visual < visualHashes.Count ? visualHashes[visual] : (ushort)0,
+                itemComponents, charges.GetValueOrDefault(id),
+                r.GetProperty("ItemClassesKey") is { ValueKind: JsonValueKind.Number } c && c.GetInt32() < classes.Count ? classes[c.GetInt32()] : "",
+                // the row's own ItemStance, else its class's (ItemStances: Wand = 2)
+                r.GetProperty("ItemStance") is { ValueKind: JsonValueKind.Number } st ? (byte)st.GetInt32()
+                    : r.GetProperty("ItemClassesKey") is { ValueKind: JsonValueKind.Number } c2 && c2.GetInt32() < stances.Count ? stances[c2.GetInt32()] : (byte)0xff,
+                r.GetProperty("DropLevel").GetInt32(),
+                itemComponents.Contains("Stack") ? stackSizes.GetValueOrDefault(rows.Count, (ushort)1) : (ushort)1,
+                fullStacks.GetValueOrDefault(rows.Count, -1),
+                // Implicit_ModsKeys: Mods.dat rows every item of the type has (Driftwood Wand: 8-12% increased Spell Damage)
+                [.. r.GetProperty("Implicit_ModsKeys").EnumerateArray().Select(k => mods.Row(k.GetInt32())).OfType<ModCatalog.Mod>()])
             {
-                string id = r.GetProperty("Id").GetString() ?? "";
-                var itemComponents = components.GetValueOrDefault(id) ?? [];
-                int visual = r.GetProperty("ItemVisualIdentity").GetInt32();
-                rows.Add(new BaseType(rows.Count, id, r.GetProperty("Name").GetString() ?? "", r.GetProperty("HASH32").GetUInt32(),
-                    (byte)r.GetProperty("Width").GetInt32(), (byte)r.GetProperty("Height").GetInt32(),
-                    visual >= 0 && visual < visualHashes.Count ? visualHashes[visual] : (ushort)0,
-                    itemComponents, charges.GetValueOrDefault(id),
-                    r.GetProperty("ItemClassesKey") is { ValueKind: JsonValueKind.Number } c && c.GetInt32() < classes.Count ? classes[c.GetInt32()] : "",
-                    // the row's own ItemStance, else its class's (ItemStances: Wand = 2)
-                    r.GetProperty("ItemStance") is { ValueKind: JsonValueKind.Number } st ? (byte)st.GetInt32()
-                        : r.GetProperty("ItemClassesKey") is { ValueKind: JsonValueKind.Number } c2 && c2.GetInt32() < stances.Count ? stances[c2.GetInt32()] : (byte)0xff,
-                    r.GetProperty("DropLevel").GetInt32(),
-                    itemComponents.Contains("Stack") ? stackSizes.GetValueOrDefault(rows.Count, (ushort)1) : (ushort)1,
-                    fullStacks.GetValueOrDefault(rows.Count, -1),
-                    // Implicit_ModsKeys: Mods.dat rows every item of the type has (Driftwood Wand: 8-12% increased Spell Damage)
-                    [.. r.GetProperty("Implicit_ModsKeys").EnumerateArray().Select(k => mods.Row(k.GetInt32())).OfType<ModCatalog.Mod>()])
-                {
-                    Tags = new HashSet<string>([.. itemTags.GetValueOrDefault(id) ?? [],
-                        .. r.GetProperty("TagsKeys").EnumerateArray().Select(k => k.GetInt32()).Where(k => k < tagIds.Count).Select(k => tagIds[k])]),
-                    ModDomain = r.GetProperty("ModDomain").GetInt32(),
-                    ClassRow = r.GetProperty("ItemClassesKey") is { ValueKind: JsonValueKind.Number } cr ? cr.GetInt32() : -1,
-                });
-            }
+                Tags = new HashSet<string>([.. itemTags.GetValueOrDefault(id) ?? [],
+                    .. r.GetProperty("TagsKeys").EnumerateArray().Select(k => k.GetInt32()).Where(k => k < tagIds.Count).Select(k => tagIds[k])]),
+                ModDomain = r.GetProperty("ModDomain").GetInt32(),
+                ClassRow = r.GetProperty("ItemClassesKey") is { ValueKind: JsonValueKind.Number } cr ? cr.GetInt32() : -1,
+            });
         }
         return (rows, null);
     }

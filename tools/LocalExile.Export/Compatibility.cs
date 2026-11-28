@@ -16,7 +16,7 @@ static class Compatibility
     {
         if (data is null) return "unknown";
         string root = Path.GetDirectoryName(data)!;
-        foreach (string relative in new[] { "src/GameServer.Gateway/bin/Debug/net10.0/GameServer.Gateway.dll", "src/GameServer.Gateway/bin/Release/net10.0/GameServer.Gateway.dll", "GameServer.Gateway.dll" })
+        foreach (string relative in new[] { "app/GameServer.Gateway.dll", "src/GameServer.Gateway/bin/Debug/net10.0/GameServer.Gateway.dll", "src/GameServer.Gateway/bin/Release/net10.0/GameServer.Gateway.dll", "GameServer.Gateway.dll" })
         {
             string path = Path.Combine(root, relative);
             if (File.Exists(path)) return FileVersionInfo.GetVersionInfo(path).ProductVersion ?? "unknown";
@@ -40,8 +40,7 @@ static class Compatibility
                 : recognised ? detail
                 : $"Installed build is unverified. Reference profile {root.GetProperty("upstreamCommit").GetString()![..8]}: {status}. {detail}"));
         }
-        using var effects = File.Exists(Path.Combine(data, "tables/GrantedEffects.json"))
-            ? JsonDocument.Parse(File.ReadAllBytes(Path.Combine(data, "tables/GrantedEffects.json"))) : null;
+        using var effects = ClientData.TryReadTable(folder: data, table: "GrantedEffects");
         foreach (var (row, placements) in equipment.Inventories)
             foreach (var placement in placements)
             {
@@ -69,7 +68,8 @@ static class Compatibility
                         }
                     }
             }
-        using var stats = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(data, "tables/Stats.json")));
+        using var stats = ClientData.TryReadTable(data, "Stats")
+            ?? throw new ArgumentException("Stats table (client.db or tables/Stats.json) is required for compatibility checks.");
         var names = stats.RootElement.EnumerateArray().Select(s => s.GetProperty("Id").GetString()!).ToArray();
         var tree = new PassiveTree(data);
         foreach (ushort id in progress.Passives)

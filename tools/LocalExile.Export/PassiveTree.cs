@@ -72,10 +72,9 @@ sealed class PassiveTree(string folder = "data", bool ruthless = false)
 
     private static Dictionary<ushort, Node> LoadNodes(string folder, bool ruthless)
     {
-        string path = Path.Combine(folder, "tables", "PassiveSkills.json");
         var nodes = new Dictionary<ushort, Node>();
-        if (!File.Exists(path)) return nodes;
-        using var d = JsonDocument.Parse(File.ReadAllBytes(path));
+        using var d = ClientData.TryReadTable(folder, "PassiveSkills");
+        if (d is null) return nodes;
         foreach (var r in d.RootElement.EnumerateArray())
         {
             int graphId = r.GetProperty("PassiveSkillGraphId").GetInt32();
@@ -103,10 +102,9 @@ sealed class PassiveTree(string folder = "data", bool ruthless = false)
 
     private static Dictionary<int, int> LoadRespecCosts(string folder)
     {
-        string path = Path.Combine(folder, "tables", "VillageBalancePerLevelShared.json");
         var costs = new Dictionary<int, int>();
-        if (!File.Exists(path)) return costs;
-        using var d = JsonDocument.Parse(File.ReadAllBytes(path));
+        using var d = ClientData.TryReadTable(folder, "VillageBalancePerLevelShared");
+        if (d is null) return costs;
         // The client looks the row up by its first column (the level, 1–100).
         foreach (var r in d.RootElement.EnumerateArray())
             costs[r.GetProperty("MaxAccountLevel").GetInt32()] = r.GetProperty("GoldRespecCost").GetInt32();
@@ -115,10 +113,9 @@ sealed class PassiveTree(string folder = "data", bool ruthless = false)
 
     private static Dictionary<int, MasteryEffect> LoadEffects(string folder)
     {
-        string path = Path.Combine(folder, "tables", "PassiveSkillMasteryEffects.json");
         var effects = new Dictionary<int, MasteryEffect>();
-        if (!File.Exists(path)) return effects;
-        using var d = JsonDocument.Parse(File.ReadAllBytes(path));
+        using var d = ClientData.TryReadTable(folder, "PassiveSkillMasteryEffects");
+        if (d is null) return effects;
         int row = 0;
         foreach (var r in d.RootElement.EnumerateArray())
         {
@@ -135,10 +132,9 @@ sealed class PassiveTree(string folder = "data", bool ruthless = false)
 
     private static Dictionary<int, List<MasteryEffect>> LoadGroups(string folder, Dictionary<int, MasteryEffect> effects)
     {
-        string path = Path.Combine(folder, "tables", "PassiveSkillMasteryGroups.json");
         var groups = new Dictionary<int, List<MasteryEffect>>();
-        if (!File.Exists(path)) return groups;
-        using var d = JsonDocument.Parse(File.ReadAllBytes(path));
+        using var d = ClientData.TryReadTable(folder, "PassiveSkillMasteryGroups");
+        if (d is null) return groups;
         int row = 0;
         foreach (var r in d.RootElement.EnumerateArray())
         {

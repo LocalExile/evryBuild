@@ -4,4 +4,3 @@ function buildSites.UploadBuild() return nil, "Web sharing is not available in e
 function buildSites.DownloadBuild(link, website, callback)
 	callback(false, "Paste a build code or open a local XML file; external links are not downloaded.")
 end
-function buildSites.ParseImportLinkFromURI() return nil end

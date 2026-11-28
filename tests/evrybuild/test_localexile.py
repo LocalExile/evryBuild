@@ -79,17 +79,22 @@ class IntegrationTests(unittest.TestCase):
                 return self.popup
             end
             function main:ClosePopup() self.popup = nil end
-            function new(kind, anchor, rect, value, callback, ...)
-                local c = {kind=kind, anchor=anchor, rect=rect, buf=tostring(value or ''), enabled=true}
-                if kind == 'ButtonControl' then c.onClick = callback end
-                if kind == 'DropDownControl' then c.list=value; c.selIndex=1 end
-                if kind == 'EditControl' then c.onChange=select(3, ...) end
-                function c:SetText(value, trigger)
-                    self.buf = tostring(value)
-                    if self.onChange and trigger ~= false then self.onChange(self.buf) end
+            function new(kind, extraArg)
+                assert(extraArg == nil, 'new() must use new("Class"):Class(...) syntax')
+                local builder = {}
+                builder[kind] = function(self, anchor, rect, value, callback, ...)
+                    local c = {kind=kind, anchor=anchor, rect=rect, buf=tostring(value or ''), enabled=true}
+                    if kind == 'ButtonControl' then c.onClick = callback end
+                    if kind == 'DropDownControl' then c.list=value; c.selIndex=1 end
+                    if kind == 'EditControl' then c.onChange=select(3, ...) end
+                    function c:SetText(value, trigger)
+                        self.buf = tostring(value)
+                        if self.onChange and trigger ~= false then self.onChange(self.buf) end
+                    end
+                    function c:SetProtected(value) self.protected = value end
+                    return c
                 end
-                function c:SetProtected(value) self.protected = value end
-                return c
+                return builder
             end
             common = { base64 = {encode=function(value) return 'compressed-code' end} }
             function Deflate(value) return value end
@@ -146,10 +151,10 @@ class IntegrationTests(unittest.TestCase):
         self.lua.run('apiFile = ' + json.dumps((REPOSITORY / 'src/Classes/PoEAPI.lua').as_posix()))
         self.lua.run('sitesFile = ' + json.dumps((REPOSITORY / 'src/Modules/BuildSiteTools.lua').as_posix()))
         self.lua.run(r'''
-            local methods, construct
-            function newClass(name, constructor) methods={}; construct=constructor; return methods end
+            local methods
+            function newClass(name) methods={}; return methods end
             assert(loadfile(apiFile))()
-            local account=setmetatable({}, {__index=methods}); construct(account,'old-secret','refresh',0)
+            local account=setmetatable({}, {__index=methods}); account:PoEAPI('old-secret','refresh',0)
             assert(account.authToken==nil and account.refreshToken==nil)
             local calls=0
             account:ValidateAuth(function(valid,err) assert(not valid and err); calls=calls+1 end)
@@ -165,14 +170,14 @@ class IntegrationTests(unittest.TestCase):
         self.lua.run('importFile = ' + json.dumps((REPOSITORY / 'src/Classes/ImportTab.lua').as_posix()))
         self.lua.run(r'''
             itemLib={influenceInfo={all={}}}; colorCodes={NEGATIVE='',POSITIVE=''}
-            local constructor
-            function newClass(name,...) constructor=select(select('#',...),...); return {} end
+            local classDef
+            function newClass(name,...) classDef={}; return classDef end
             function LoadModule(name, tab) assert(name=='Modules/LocalExile'); M.Attach(tab) end
             build.partyTab={}; build.dbFileName=false
             function build:Shutdown() self.closed=true end
             function build:Init(file,name,xml) self.loadedXML=xml end
             local target={controls={},build=build,ControlHost=function() end,Control=function() end}
-            assert(loadfile(importFile))(); constructor(target,build)
+            assert(loadfile(importFile))(); classDef.ImportTab(target,build)
             local c=target.controls
             assert(c.localExileSend and c.generateCode and c.generateCodeCopy and c.importCodeIn)
             assert(not c.authenticateButton and not c.sectionOauthCharImport and not c.sectionCharSiteImport)

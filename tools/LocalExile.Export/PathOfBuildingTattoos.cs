@@ -59,16 +59,19 @@ static class PathOfBuildingTattoos
     /// processed in node order, so the cap and the group limits keep the lowest nodes.
     /// </summary>
     public static Result Prepare(IReadOnlyList<PathOfBuildingOverride> overrides, IReadOnlyCollection<ushort> retained,
-        PassiveTree tree, JsonElement passiveRows, string folder, List<string> warnings)
+        PassiveTree tree, JsonElement passiveRows, string folder, List<string> warnings,
+        IReadOnlySet<string>? supportedTattoos = null)
     {
         var result = new Result([], []);
         if (overrides.Count == 0) return result;
         if (Load(folder, passiveRows) is not { } catalogue)
         {
             warnings.Add($"Skipped {overrides.Count} passive-tree override(s): the data folder has no tattoo tables (Stats, BaseItemTypes, " +
-                "PassiveSkillTattoos, PassiveSkillTattooTargetSets, PassiveSkillOverrides); extract the game data again.");
+                "PassiveSkillTattoos, PassiveSkillTattooTargetSets, PassiveSkillOverrides); check client.db or extract the game data again.");
             return result;
         }
+        bool fromWorld = supportedTattoos is not null;
+        var allowed = supportedTattoos ?? Supported;
         var kept = new HashSet<ushort>(retained);
         var rows = new Dictionary<uint, JsonElement>();
         foreach (var row in passiveRows.EnumerateArray())
@@ -106,12 +109,14 @@ static class PathOfBuildingTattoos
             }
             string what = keystone is null ? $"tattoo '{entry.Name}'" : $"tattoo '{entry.Name}' ({over.Name})";
             // The same refusals as the server's apply packet, in its order; then its cap and group limits.
+            // When world.db supplies tattoo_effects, trust its enabled set for non-Forbidden tattoos (LocalExile now
+            // implements Loyalty and Honoured attribute notables); without world.db, keep the legacy fallback guards.
             string? refusal =
                 entry.Forbidden ? "event-only Forbidden tattoos are not supported by the server"
-                : entry.Name.StartsWith("Loyalty ", StringComparison.Ordinal) ? "Loyalty tattoos are not supported by the server yet"
-                : entry.Name.StartsWith("Honoured Tattoo of the ", StringComparison.Ordinal) && entry.Target.StartsWith("Notable", StringComparison.Ordinal)
+                : !fromWorld && entry.Name.StartsWith("Loyalty ", StringComparison.Ordinal) ? "Loyalty tattoos are not supported by the server yet"
+                : !fromWorld && entry.Name.StartsWith("Honoured Tattoo of the ", StringComparison.Ordinal) && entry.Target.StartsWith("Notable", StringComparison.Ordinal)
                     ? "Honoured attribute notables are not supported by the server yet"
-                : !Supported.Contains(entry.Name) ? "the server has no effect for it yet; the passive keeps its ordinary effect"
+                : !allowed.Contains(entry.Name) ? "the server has no effect for it yet; the passive keeps its ordinary effect"
                 : !TargetMatches(passive, raw, entry.Target, catalogue.StatIds) ? $"it replaces {entry.Target} passives, not this one"
                 : keystone == node ? "the chosen keystone is the tattooed keystone itself"
                 : result.Tattoos.Count >= TotalLimit ? $"a character can have at most {TotalLimit} tattoos"
@@ -172,59 +177,54 @@ static class PathOfBuildingTattoos
     /// pool. Null when the data folder predates the tattoo tables.</summary>
     static Catalogue? Load(string folder, JsonElement passiveRows)
     {
-        string Table(string name) => Path.Combine(folder, "tables", name + ".json");
-        if (new[] { "Stats", "BaseItemTypes", "PassiveSkillTattoos", "PassiveSkillTattooTargetSets", "PassiveSkillOverrides" }
-            .Any(table => !File.Exists(Table(table)))) return null;
-        string[] statIds;
-        using (var stats = JsonDocument.Parse(File.ReadAllBytes(Table("Stats"))))
-            statIds = [.. stats.RootElement.EnumerateArray().Select(s => s.GetProperty("Id").GetString() ?? "")];
+        using var stats = ClientData.TryReadTable(folder, "Stats");
+        using var bases = ClientData.TryReadTable(folder, "BaseItemTypes");
+        using var tattoos = ClientData.TryReadTable(folder, "PassiveSkillTattoos");
+        using var targetSets = ClientData.TryReadTable(folder, "PassiveSkillTattooTargetSets");
+        using var overrides = ClientData.TryReadTable(folder, "PassiveSkillOverrides");
+        if (stats is null || bases is null || tattoos is null || targetSets is null || overrides is null) return null;
+        string[] statIds = [.. stats.RootElement.EnumerateArray().Select(s => s.GetProperty("Id").GetString() ?? "")];
 
         var limits = new List<int>();
         var keystones = new Dictionary<string, ushort>(StringComparer.OrdinalIgnoreCase);
         int passiveCount = passiveRows.GetArrayLength();
-        using (var overrides = JsonDocument.Parse(File.ReadAllBytes(Table("PassiveSkillOverrides"))))
-            foreach (var row in overrides.RootElement.EnumerateArray())
+        foreach (var row in overrides.RootElement.EnumerateArray())
+        {
+            limits.Add(row.TryGetProperty("Limit", out var limit) && limit.ValueKind == JsonValueKind.Number ? limit.GetInt32() : -1);
+            if (row.TryGetProperty("Type", out var type) && type.ValueKind == JsonValueKind.Number && type.GetInt32() == 15
+                && row.TryGetProperty("AllocatedPassiveSkill", out var allocated) && allocated.ValueKind == JsonValueKind.Number
+                && allocated.GetInt32() is >= 0 and var passiveRow && passiveRow < passiveCount)
             {
-                limits.Add(row.TryGetProperty("Limit", out var limit) && limit.ValueKind == JsonValueKind.Number ? limit.GetInt32() : -1);
-                if (row.TryGetProperty("Type", out var type) && type.ValueKind == JsonValueKind.Number && type.GetInt32() == 15
-                    && row.TryGetProperty("AllocatedPassiveSkill", out var allocated) && allocated.ValueKind == JsonValueKind.Number
-                    && allocated.GetInt32() is >= 0 and var passiveRow && passiveRow < passiveCount)
-                {
-                    var passive = passiveRows[passiveRow];
-                    if (Flag(passive, "IsKeystone") && passive.TryGetProperty("PassiveSkillGraphId", out var id)
-                        && id.TryGetUInt32(out uint graphId) && graphId is > 0 and <= ushort.MaxValue
-                        && passive.TryGetProperty("Name", out var name) && name.GetString() is { Length: > 0 } keystoneName)
-                        keystones.TryAdd(keystoneName, (ushort)graphId);
-                }
+                var passive = passiveRows[passiveRow];
+                if (Flag(passive, "IsKeystone") && passive.TryGetProperty("PassiveSkillGraphId", out var id)
+                    && id.TryGetUInt32(out uint graphId) && graphId is > 0 and <= ushort.MaxValue
+                    && passive.TryGetProperty("Name", out var name) && name.GetString() is { Length: > 0 } keystoneName)
+                    keystones.TryAdd(keystoneName, (ushort)graphId);
             }
+        }
 
         var sets = new List<string>();
-        using (var targetSets = JsonDocument.Parse(File.ReadAllBytes(Table("PassiveSkillTattooTargetSets"))))
-            foreach (var row in targetSets.RootElement.EnumerateArray())
-            {
-                string name = row.GetProperty("Name").GetString() ?? "", qualifier = row.GetProperty("Qualifier").GetString() ?? "";
-                sets.Add(qualifier.Length > 0 ? $"{name} ({qualifier})" : name);
-            }
+        foreach (var row in targetSets.RootElement.EnumerateArray())
+        {
+            string name = row.GetProperty("Name").GetString() ?? "", qualifier = row.GetProperty("Qualifier").GetString() ?? "";
+            sets.Add(qualifier.Length > 0 ? $"{name} ({qualifier})" : name);
+        }
 
         var targets = new Dictionary<int, (int Set, int Override)>();
-        using (var tattoos = JsonDocument.Parse(File.ReadAllBytes(Table("PassiveSkillTattoos"))))
-            foreach (var row in tattoos.RootElement.EnumerateArray())
-                targets[row.GetProperty("Tattoo").GetInt32()] = (row.GetProperty("Set").GetInt32(), row.GetProperty("Override").GetInt32());
+        foreach (var row in tattoos.RootElement.EnumerateArray())
+            targets[row.GetProperty("Tattoo").GetInt32()] = (row.GetProperty("Set").GetInt32(), row.GetProperty("Override").GetInt32());
 
         var entries = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
-        using (var bases = JsonDocument.Parse(File.ReadAllBytes(Table("BaseItemTypes"))))
+        int index = 0;
+        foreach (var row in bases.RootElement.EnumerateArray())
         {
-            int index = 0;
-            foreach (var row in bases.RootElement.EnumerateArray())
-            {
-                string name = row.GetProperty("Name").GetString() ?? "";
-                if (name.Contains("Tattoo", StringComparison.Ordinal) && targets.TryGetValue(index, out var target))
-                    entries.TryAdd(name, new Entry(name,
-                        target.Set >= 0 && target.Set < sets.Count ? sets[target.Set] : "unknown",
-                        target.Override >= 0 && target.Override < limits.Count ? limits[target.Override] : -1,
-                        name.StartsWith("Forbidden Tattoo", StringComparison.Ordinal)));
-                index++;
-            }
+            string name = row.GetProperty("Name").GetString() ?? "";
+            if (name.Contains("Tattoo", StringComparison.Ordinal) && targets.TryGetValue(index, out var target))
+                entries.TryAdd(name, new Entry(name,
+                    target.Set >= 0 && target.Set < sets.Count ? sets[target.Set] : "unknown",
+                    target.Override >= 0 && target.Override < limits.Count ? limits[target.Override] : -1,
+                    name.StartsWith("Forbidden Tattoo", StringComparison.Ordinal)));
+            index++;
         }
         return new Catalogue(entries, keystones, statIds);
     }

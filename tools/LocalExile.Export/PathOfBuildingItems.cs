@@ -145,9 +145,8 @@ static class PathOfBuildingItems
 
     static string[] LoadEffectIds(string folder)
     {
-        string path = Path.Combine(folder, "tables", "GrantedEffects.json");
-        if (!File.Exists(path)) return [];
-        using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
+        using var doc = ClientData.TryReadTable(folder, "GrantedEffects");
+        if (doc is null) return [];
         return [.. doc.RootElement.EnumerateArray().Select(r => r.GetProperty("Id").GetString() ?? "")];
     }
 
@@ -496,9 +495,8 @@ static class PathOfBuildingItems
 
     static Item WithName(Item item, string title, string folder, List<string> warnings)
     {
-        string path = Path.Combine(folder, "tables", "Words.json");
-        if (!File.Exists(path)) throw new ArgumentException("tables/Words.json is required to preserve the item's name");
-        using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
+        using var doc = ClientData.TryReadTable(folder, "Words")
+            ?? throw new ArgumentException("Words table (client.db or tables/Words.json) is required to preserve the item's name");
         var words = doc.RootElement.EnumerateArray().Select(r => (Text: r.GetProperty("Text").GetString() ?? "", Hash: r.GetProperty("HASH32").GetUInt32(),
             List: r.GetProperty("Wordlist").GetInt32(), Row: r)).ToArray();
         if (item.Rarity == ItemRarity.Unique)
@@ -508,15 +506,15 @@ static class PathOfBuildingItems
             if (title.StartsWith(foulborn, StringComparison.Ordinal)) title = title[foulborn.Length..];
             var names = words.Where(w => w.List == 6 && w.Text == title).ToArray();
             if (names.Length != 1) throw new PathOfBuildingUnsupportedException($"unique name '{title}' cannot be identified in this client");
-            string uniquePath = Path.Combine(folder, "tables", "UniqueStashLayout.json"), visualPath = Path.Combine(folder, "tables", "ItemVisualIdentity.json");
-            if (!File.Exists(uniquePath)) throw new ArgumentException("tables/UniqueStashLayout.json is required for unique item artwork");
+            using var uniques = ClientData.TryReadTable(folder, "UniqueStashLayout")
+                ?? throw new ArgumentException("UniqueStashLayout table (client.db or tables/UniqueStashLayout.json) is required for unique item artwork");
             int index = Array.IndexOf(words, names[0]);
-            using var uniques = JsonDocument.Parse(File.ReadAllBytes(uniquePath));
             var visuals = uniques.RootElement.EnumerateArray().Where(r => r.GetProperty("WordsKey").GetInt32() == index
                 && (!r.TryGetProperty("IsAlternateArt", out var alternate) || !alternate.GetBoolean()))
                 .Select(r => r.GetProperty("ItemVisualIdentityKey").GetInt32()).Distinct().ToArray();
             if (visuals.Length != 1) throw new PathOfBuildingUnsupportedException($"unique artwork for '{title}' is unavailable or ambiguous");
-            using var identities = JsonDocument.Parse(File.ReadAllBytes(visualPath));
+            using var identities = ClientData.TryReadTable(folder, "ItemVisualIdentity")
+                ?? throw new ArgumentException("ItemVisualIdentity table (client.db or tables/ItemVisualIdentity.json) is required for unique item artwork");
             return item with { NameWords = [names[0].Hash], VisualIdentity = (ushort)identities.RootElement[visuals[0]].GetProperty("HASH16").GetInt32() };
         }
         foreach (var prefix in words.Where(w => w.List == 1 && title.StartsWith(w.Text, StringComparison.Ordinal)))

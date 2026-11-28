@@ -44,8 +44,8 @@ local function utf8(value)
 end
 function M.PickFile(kind)
 	local path = ffi.new("unsigned short[32768]")
-	local title = wide(kind == "data" and "Choose item-types.json in the LocalExile data folder" or "Choose the LocalExile save database")
-	local filter = wide(kind == "data" and "LocalExile game data\0item-types.json\0All files\0*.*\0\0" or "SQLite save database\0*.db;*.sqlite;*.sqlite3\0All files\0*.*\0\0")
+	local title = wide(kind == "data" and "Choose client.db or item-types.json in the LocalExile data folder" or "Choose the LocalExile save database")
+	local filter = wide(kind == "data" and "LocalExile game data\0client.db;item-types.json\0All files\0*.*\0\0" or "SQLite save database\0*.db;*.sqlite;*.sqlite3\0All files\0*.*\0\0")
 	local options = ffi.new("EB_OPENFILENAMEW")
 	options.lStructSize = ffi.sizeof(options); options.lpstrFile = path; options.nMaxFile = 32768
 	options.hwndOwner = user.GetForegroundWindow()

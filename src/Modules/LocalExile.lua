@@ -133,15 +133,15 @@ function M.OpenItem(tab)
     local preferences,warning=M.ReadPreferences(path)
     local controls={}; local busy=false; local closed=false; local previewKey; local checked; local commands={}; local nextCommand=1
     local function field(name,label,y,value,width)
-        controls[name.."Label"]=new("LabelControl",{"TOPLEFT",nil,"TOPLEFT"},{20,y+3,0,16},label)
-        controls[name]=new("EditControl",{"TOPLEFT",nil,"TOPLEFT"},{160,y,width or 490,22},value,nil,"%c",32768)
+        controls[name.."Label"]=new("LabelControl"):LabelControl({"TOPLEFT",nil,"TOPLEFT"},{20,y+3,0,16},label)
+        controls[name]=new("EditControl"):EditControl({"TOPLEFT",nil,"TOPLEFT"},{160,y,width or 490,22},value,nil,"%c",32768)
         controls[name].enabled=function() return not busy end
     end
     field("database","Save database",42,preferences.database,395)
     field("dataFolder","Game data folder",76,preferences.dataFolder,395)
     field("account","Existing account",110,preferences.account)
     field("name","Character",144,tab.localExileCharacter or "")
-    controls.results=new("EditControl",{"TOPLEFT",nil,"TOPLEFT"},{20,180,630,325},warning or "Choose characters.db (or legacy saves.db). Game data is detected beside it; Browse if stored elsewhere.",nil,"%z",32768,nil,16)
+    controls.results=new("EditControl"):EditControl({"TOPLEFT",nil,"TOPLEFT"},{20,180,630,325},warning or "Choose characters.db (or legacy saves.db). Game data is detected beside it; Browse if stored elsewhere.",nil,"%z",32768,nil,16)
     local function result(text) controls.results:SetText(text) end
     local function fingerprint() return json.encode({trim(controls.database.buf),trim(controls.dataFolder.buf),trim(controls.account.buf),trim(controls.name.buf)}) end
     local function request(operation,key)
@@ -210,13 +210,13 @@ function M.OpenItem(tab)
         Copy(commands[nextCommand])
         nextCommand=nextCommand%#commands+1
     end
-    controls.databaseBrowse=new("ButtonControl",{"TOPLEFT",nil,"TOPLEFT"},{565,42,85,22},"Browse...",function() browse("database") end)
-    controls.dataBrowse=new("ButtonControl",{"TOPLEFT",nil,"TOPLEFT"},{565,76,85,22},"Browse...",function() browse("data") end)
-    controls.check=new("ButtonControl",{"TOPLEFT",nil,"TOPLEFT"},{20,525,105,26},"Check Again",function() if trim(controls.name.buf)=="" then inspect() else check() end end)
-    controls.send=new("ButtonControl",{"TOPLEFT",nil,"TOPLEFT"},{140,525,130,26},"Send",send)
-    controls.copy=new("ButtonControl",{"TOPLEFT",nil,"TOPLEFT"},{285,525,150,26},"Copy Command",copyCommand)
+    controls.databaseBrowse=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{565,42,85,22},"Browse...",function() browse("database") end)
+    controls.dataBrowse=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{565,76,85,22},"Browse...",function() browse("data") end)
+    controls.check=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{20,525,105,26},"Check Again",function() if trim(controls.name.buf)=="" then inspect() else check() end end)
+    controls.send=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{140,525,130,26},"Send",send)
+    controls.copy=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{285,525,150,26},"Copy Command",copyCommand)
     controls.copy.label=function() return #commands>1 and string.format("Copy Command %d/%d",nextCommand,#commands) or "Copy Command" end
-    controls.close=new("ButtonControl",{"TOPLEFT",nil,"TOPLEFT"},{540,525,110,26},"Close",function() if not busy then closed=true; main:ClosePopup() end end)
+    controls.close=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{540,525,110,26},"Close",function() if not busy then closed=true; main:ClosePopup() end end)
     for _,name in ipairs({"check","close","databaseBrowse","dataBrowse"}) do controls[name].enabled=function() return not busy end end
     controls.send.enabled=function() return not busy and previewKey~=nil end
     controls.copy.enabled=function() return #commands>0 end
@@ -229,8 +229,8 @@ function M.Open(tab)
     local preferences,warning=M.ReadPreferences(path)
     local controls={}; local busy=false; local closed=false; local previewKey; local checkedBuild
     local function field(name,label,y,value,width)
-        controls[name.."Label"]=new("LabelControl",{"TOPLEFT",nil,"TOPLEFT"},{20,y+3,0,16},label)
-        controls[name]=new("EditControl",{"TOPLEFT",nil,"TOPLEFT"},{160,y,width or 490,22},value,nil,"%c",32768)
+        controls[name.."Label"]=new("LabelControl"):LabelControl({"TOPLEFT",nil,"TOPLEFT"},{20,y+3,0,16},label)
+        controls[name]=new("EditControl"):EditControl({"TOPLEFT",nil,"TOPLEFT"},{160,y,width or 490,22},value,nil,"%c",32768)
         controls[name].enabled=function() return not busy end
     end
     field("database","Save database",42,preferences.database,395)
@@ -238,8 +238,8 @@ function M.Open(tab)
     field("account","Existing account",110,preferences.account)
     field("name","New character",144,"")
     field("league","League",178,preferences.league)
-    controls.note=new("LabelControl",{"TOPLEFT",nil,"TOPLEFT"},{20,214,0,14},"Local export: no API or token. Missing gameplay effects are kept when loadable.")
-    controls.results=new("EditControl",{"TOPLEFT",nil,"TOPLEFT"},{20,240,630,265},warning or "Choose characters.db (or legacy saves.db). Game data is detected beside it; Browse if stored elsewhere.",nil,"%z",32768,nil,16)
+    controls.note=new("LabelControl"):LabelControl({"TOPLEFT",nil,"TOPLEFT"},{20,214,0,14},"Local export: no API or token. Missing gameplay effects are kept when loadable.")
+    controls.results=new("EditControl"):EditControl({"TOPLEFT",nil,"TOPLEFT"},{20,240,630,265},warning or "Choose characters.db (or legacy saves.db). Game data is detected beside it; Browse if stored elsewhere.",nil,"%z",32768,nil,16)
     local function result(text) controls.results:SetText(text) end
     local function inspect()
         if busy then return end
@@ -267,8 +267,8 @@ function M.Open(tab)
             previewKey=nil; inspect()
         end
     end
-    controls.databaseBrowse=new("ButtonControl",{"TOPLEFT",nil,"TOPLEFT"},{565,42,85,22},"Browse...",function() browse("database") end)
-    controls.dataBrowse=new("ButtonControl",{"TOPLEFT",nil,"TOPLEFT"},{565,76,85,22},"Browse...",function() browse("data") end)
+    controls.databaseBrowse=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{565,42,85,22},"Browse...",function() browse("database") end)
+    controls.dataBrowse=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{565,76,85,22},"Browse...",function() browse("data") end)
     local function submit(preview)
         if busy then return end
         local ok,code=pcall(function() return tab.build:SaveDB("code") end)
@@ -287,10 +287,10 @@ function M.Open(tab)
             result(M.Describe(reply))
         end)
     end
-    controls.inspect=new("ButtonControl",{"TOPLEFT",nil,"TOPLEFT"},{20,525,105,26},"Inspect DB",inspect)
-    controls.preview=new("ButtonControl",{"TOPLEFT",nil,"TOPLEFT"},{140,525,110,26},"Preview",function() submit(true) end)
-    controls.create=new("ButtonControl",{"TOPLEFT",nil,"TOPLEFT"},{265,525,220,26},BUTTON,function() submit(false) end)
-    controls.close=new("ButtonControl",{"TOPLEFT",nil,"TOPLEFT"},{540,525,110,26},"Close",function() if not busy then closed=true; main:ClosePopup() end end)
+    controls.inspect=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{20,525,105,26},"Inspect DB",inspect)
+    controls.preview=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{140,525,110,26},"Preview",function() submit(true) end)
+    controls.create=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{265,525,220,26},BUTTON,function() submit(false) end)
+    controls.close=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{540,525,110,26},"Close",function() if not busy then closed=true; main:ClosePopup() end end)
     for _,name in ipairs({"inspect","preview","create","close","databaseBrowse","dataBrowse"}) do controls[name].enabled=function() return not busy end end
     controls.create.enabled=function() return not busy and previewKey~=nil end
     return main:OpenPopup(670,570,"evryBuild - Export to LocalExile",controls,"databaseBrowse","database","close")
@@ -298,8 +298,8 @@ end
 function M.Attach(tab)
     if tab.controls.localExileSend then return end
     tab.controls.sectionBuild.height=222
-    tab.controls.localExileSend=new("ButtonControl",{"TOPLEFT",tab.controls.importCodeMode,"BOTTOMLEFT"},{0,12,190,24},BUTTON,function() M.Open(tab) end)
-    tab.controls.localExileNote=new("LabelControl",{"LEFT",tab.controls.localExileSend,"RIGHT"},{12,0,0,14},"Export to a local characters.db or saves.db; no API required.")
+    tab.controls.localExileSend=new("ButtonControl"):ButtonControl({"TOPLEFT",tab.controls.importCodeMode,"BOTTOMLEFT"},{0,12,190,24},BUTTON,function() M.Open(tab) end)
+    tab.controls.localExileNote=new("LabelControl"):LabelControl({"LEFT",tab.controls.localExileSend,"RIGHT"},{12,0,0,14},"Export to a local characters.db or saves.db; no API required.")
 end
 if type(attachedTab)=="table" and attachedTab.controls then M.Attach(attachedTab) end
 return M

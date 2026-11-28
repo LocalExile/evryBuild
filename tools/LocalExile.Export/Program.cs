@@ -63,7 +63,7 @@ static class ExportCommand
             return new { ok = true, database, dataFolder = data, accounts = accounts.Select(a => a.Name),
                 characters = ItemSend.Characters(connection, layout, accounts, request.Account),
                 leagues = SaveDatabase.Leagues(connection, layout), serverVersion = version, next = "Select an existing account, a new name and the game's league; then Preview." };
-        if (data is null) throw new ArgumentException("Select the LocalExile data folder containing tables and item-types.json.");
+        if (data is null) throw new ArgumentException("Select the LocalExile data folder containing client.db (or tables and item-types.json).");
         if (request.Operation.StartsWith("item-", StringComparison.Ordinal))
             return ItemSend.Execute(request, database, data, connection, layout, accounts, version, gateway);
         if (request.Account is null || request.Name is null || !ValidName(request.Name))
@@ -76,7 +76,8 @@ static class ExportCommand
             ?? throw new ArgumentException("The selected account does not exist in this database.");
         SaveDatabase.CheckDestination(connection, layout, account.Id, request.Name, database, data);
         var build = PathOfBuilding.Parse(request.Code ?? throw new ArgumentException("No build was supplied."));
-        var progress = PathOfBuildingCharacters.Prepare(build, data, () => NativeGraph.Load(data));
+        var supportedTattoos = SaveDatabase.LoadSupportedTattoos(database, data);
+        var progress = PathOfBuildingCharacters.Prepare(build, data, () => NativeGraph.Load(data), supportedTattoos);
         var catalog = new ItemCatalog(data);
         using var uniques = SaveDatabase.OpenUniqueCatalog(connection, database, data);
         var equipment = PathOfBuildingItems.Materialize(build, catalog, data, (definition, type, item, own) =>
@@ -153,13 +154,13 @@ static class ExportCommand
         if (!string.IsNullOrWhiteSpace(supplied))
         {
             string folder = Path.GetFullPath(supplied);
-            if (!Directory.Exists(Path.Combine(folder, "tables")) || !File.Exists(Path.Combine(folder, "item-types.json")))
-                throw new ArgumentException("The data folder must contain tables and item-types.json from the normal LocalExile setup.");
+            if (!ClientData.IsDataFolder(folder))
+                throw new ArgumentException("The data folder must contain client.db (or tables and item-types.json) from the normal LocalExile setup.");
             return folder;
         }
         string adjacent = Path.GetDirectoryName(database)!;
         foreach (string folder in new[] { adjacent, Path.Combine(adjacent, "data") })
-            if (Directory.Exists(Path.Combine(folder, "tables")) && File.Exists(Path.Combine(folder, "item-types.json"))) return folder;
+            if (ClientData.IsDataFolder(folder)) return folder;
         return null;
     }
     static bool ValidName(string name) => name.Length is >= 3 and <= 23 && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');

@@ -809,6 +809,32 @@ static class SaveDatabase
         return catalog.Find(title, baseTypeId);
     }
 
+    public static HashSet<string>? LoadSupportedTattoos(string? database, string? data)
+    {
+        foreach (string worldPath in WorldDatabaseCandidates(database, data))
+        {
+            if (!File.Exists(worldPath)) continue;
+            try
+            {
+                using var world = ExportCommand.Open(ExportCommand.ExistingLocalFile(worldPath), write: false);
+                if (!HasTable(world, "tattoo_effects")) continue;
+                var names = new HashSet<string>(StringComparer.Ordinal);
+                using var c = world.CreateCommand();
+                c.CommandText = "SELECT name FROM tattoo_effects WHERE enabled = 1";
+                using var r = c.ExecuteReader();
+                while (r.Read())
+                    if (!r.IsDBNull(0) && r.GetString(0) is { Length: > 0 } name)
+                        names.Add(name);
+                if (names.Count > 0) return names;
+            }
+            catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException or SqliteException)
+            {
+                // World tattoo lookup is optional; fall back to the built-in supported set.
+            }
+        }
+        return null;
+    }
+
     static IEnumerable<string> WorldDatabaseCandidates(string? database, string? data)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
