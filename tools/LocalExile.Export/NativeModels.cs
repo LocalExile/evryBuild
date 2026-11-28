@@ -119,13 +119,8 @@ static class CurrencyEffects
 
 static class NativeGraph
 {
-    public static IReadOnlyDictionary<uint, uint[]> Load(string folder)
-    {
-        using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "passive-skill-graphs.json")));
-        if (doc.RootElement.GetProperty("revision").GetString() != "3.29.3b") throw new ArgumentException("Passive graph data must be 3.29.3b.");
-        return doc.RootElement.GetProperty("normal").GetProperty("nodes").EnumerateArray()
-            .ToDictionary(n => n.GetProperty("id").GetUInt32(), n => n.GetProperty("adjacent").EnumerateArray().Select(v => v.GetUInt32()).ToArray());
-    }
+    public static IReadOnlyDictionary<uint, uint[]> Load(string folder) =>
+        ClientData.LoadNormalPassiveGraph(folder);
 }
 static class PathOfBuildingPassiveGraph
 {

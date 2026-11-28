@@ -88,25 +88,22 @@ sealed class ModCatalog(string folder = "data", bool ruthless = false)
 
     private static (List<Mod>, Dictionary<ushort, Mod>, Dictionary<string, Mod>) Load(string folder, bool ruthless)
     {
-        string path = Path.Combine(folder, "tables", "Mods.json"), statsPath = Path.Combine(folder, "tables", "Stats.json"),
-            tagsPath = Path.Combine(folder, "tables", "Tags.json"), modTypePath = Path.Combine(folder, "tables", "ModType.json");
         var rows = new List<Mod>();
-        if (!File.Exists(path) || !File.Exists(statsPath)) return (rows, [], []);
-        List<(string Id, bool Local)> stats;
-        using (var s = JsonDocument.Parse(File.ReadAllBytes(statsPath)))
-            stats = [.. s.RootElement.EnumerateArray().Select(r => (r.GetProperty("Id").GetString() ?? "", r.GetProperty("IsLocal").GetBoolean()))];
+        using var d = ClientData.TryReadTable(folder, "Mods");
+        using var s = ClientData.TryReadTable(folder, "Stats");
+        if (d is null || s is null) return (rows, [], []);
+        List<(string Id, bool Local)> stats = [.. s.RootElement.EnumerateArray().Select(r => (r.GetProperty("Id").GetString() ?? "", r.GetProperty("IsLocal").GetBoolean()))];
         List<string> modTypes = [];
-        if (File.Exists(modTypePath))
-            using (var t = JsonDocument.Parse(File.ReadAllBytes(modTypePath)))
+        using (var t = ClientData.TryReadTable(folder, "ModType"))
+            if (t is not null)
                 modTypes = [.. t.RootElement.EnumerateArray().Select(r => r.GetProperty("Name").GetString() ?? "")];
         List<string> tags = [];
-        if (File.Exists(tagsPath))
-            using (var t = JsonDocument.Parse(File.ReadAllBytes(tagsPath)))
+        using (var t = ClientData.TryReadTable(folder, "Tags"))
+            if (t is not null)
                 tags = [.. t.RootElement.EnumerateArray().Select(r => r.GetProperty("Id").GetString() ?? "")];
         List<(string, int)> Weights(JsonElement r, string keys, string values) =>
             [.. r.GetProperty(keys).EnumerateArray().Zip(r.GetProperty(values).EnumerateArray(),
                 (k, v) => (k.GetInt32() < tags.Count ? tags[k.GetInt32()] : $"#{k.GetInt32()}", v.GetInt32()))];
-        using var d = JsonDocument.Parse(File.ReadAllBytes(path));
         foreach (var r in d.RootElement.EnumerateArray())
         {
             bool alternate = ruthless && r.TryGetProperty("HasHardmodeStatValues", out var hardmode) && hardmode.GetBoolean();

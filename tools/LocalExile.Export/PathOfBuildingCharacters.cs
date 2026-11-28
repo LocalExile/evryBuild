@@ -18,7 +18,8 @@ static class PathOfBuildingCharacters
     const string Town = "1_1_town";
 
     public static Progress Prepare(PathOfBuildingBuild build, string folder = "data",
-        Func<IReadOnlyDictionary<uint, uint[]>>? graphProvider = null)
+        Func<IReadOnlyDictionary<uint, uint[]>>? graphProvider = null,
+        IReadOnlySet<string>? supportedTattoos = null)
     {
         if (!Enum.IsDefined(build.Class) || build.Level is < 1 or > 100)
             throw new ArgumentException("The build must use a supported character class and a level from 1 to 100.");
@@ -126,7 +127,7 @@ static class PathOfBuildingCharacters
             foreach (ushort id in masteries.Keys.Where(id => !connected.Contains(id)).ToArray()) masteries.Remove(id);
         }
         // Tattoos go on retained passives only, so they are mapped after the tree is pruned. They cost no points.
-        var tattoos = PathOfBuildingTattoos.Prepare(tree.Overrides, passives, passiveTree, passiveData.RootElement, folder, warnings);
+        var tattoos = PathOfBuildingTattoos.Prepare(tree.Overrides, passives, passiveTree, passiveData.RootElement, folder, warnings, supportedTattoos);
 
         int requiredQuestPoints = Math.Max(0, passives.Count - (build.Level - 1) - passiveTree.PointsGranted(passives));
         if (requiredQuestPoints > 24)
@@ -140,9 +141,8 @@ static class PathOfBuildingCharacters
 
     static JsonDocument ReadTable(string folder, string table)
     {
-        string path = Path.Combine(folder, "tables", table + ".json");
-        if (!File.Exists(path)) throw new ArgumentException($"Missing game data: {path}. Run scripts/dev/extract-data.ps1 first.");
-        var doc = JsonDocument.Parse(File.ReadAllBytes(path));
+        var doc = ClientData.TryReadTable(folder, table)
+            ?? throw new ArgumentException($"Missing game data: {table} in {folder}. Check client.db or run scripts/dev/extract-data.ps1 first.");
         if (doc.RootElement.ValueKind == JsonValueKind.Array) return doc;
         doc.Dispose();
         throw new ArgumentException($"The extracted {table} table is invalid; extract the game data again.");

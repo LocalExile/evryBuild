@@ -1,7 +1,7 @@
 {
   "revision": 1,
   "upstreamCommit": "b2737133477b23f27a98b27196189bcad5881bc6",
-  "clientRevision": "3.29.3b",
+  "clientRevision": "3.29.3c",
   "stats": {
     "additional_strength": "implemented",
     "additional_dexterity": "implemented",

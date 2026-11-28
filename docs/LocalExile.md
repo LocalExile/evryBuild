@@ -23,7 +23,7 @@ into the field; the AppImage passes it on as the `Z:` path.
 
 ## Before the first export
 
-- Use a normal, working local LocalExile installation and its supported game client (the tested reference uses 3.29.3b).
+- Use a normal, working local LocalExile installation and its supported game client (3.29.3b / 3.29.3c / 3.29.3d).
   Follow that installation's `Agents/GettingStarted.md` for server setup, data extraction and account registration.
   evryBuild does not create accounts or replace LocalExile's normal startup procedure.
 - Start LocalExile normally and identify the database it actually uses. The Gateway startup log prints
@@ -60,9 +60,9 @@ notes, and **Copy Download Link** copies the release page so you can download th
    Normally this is `data/characters.db` inside the LocalExile installation, with `data/auth.db` beside it
    (or `<name>-auth.db` for a copied database, or `Game_AUTH_DB`).
    Select the character save database file itself, not `auth.db`, a backup, `-wal` or `-shm` sidecar.
-4. The **Game data folder** is detected beside the database when it contains `tables/` and `item-types.json`.
-   If your database is elsewhere, click its Browse button and choose `item-types.json` in the server's data folder.
-   The dialog selects that file's containing folder. These are the normal extracted files from LocalExile setup.
+4. The **Game data folder** is detected beside the database when it contains `client.db` (or legacy `tables/` and `item-types.json`).
+   If your database is elsewhere, click its Browse button and choose `client.db` (or `item-types.json`) in the server's data folder.
+   The dialog selects that file's containing folder. These are the normal files built by LocalExile setup.
 5. Choosing a database runs inspection; **Inspect DB** repeats it if you entered the path manually.
    Inspection lists the existing account names and leagues found on existing characters.
    Enter the **Existing account** that should own the new character.
@@ -134,7 +134,7 @@ Include the release/version, reproduction steps and relevant export warnings, wi
 | What you see | What to do |
 |---|---|
 | No accounts listed | Check the Gateway's database path and select that exact file. If it has no accounts yet, register one using LocalExile's normal account setup, then click **Inspect DB**. |
-| Game data folder is empty or rejected | Click its **Browse** button and select `item-types.json` in the server's extracted `data` folder. The folder must also contain `tables/` and the files produced by normal LocalExile data extraction. |
+| Game data folder is empty or rejected | Click its **Browse** button and select `client.db` (or legacy `item-types.json`) in the server's `data` folder. The folder must contain `client.db` (or legacy `tables/` and `item-types.json`) from normal LocalExile setup. |
 | The save database is busy | Wait for the server's save to finish and retry. If it remains busy, close any SQLite editor holding a write transaction. Do not delete `-wal` or `-shm` files. |
 | Preview is required again | Click **Preview** after changing the build, account, character name, league, database or data folder, review the result, then export. |
 | Character does not appear | Return to the login screen, log in to the selected account again, and select the exact league used for export. If still absent, compare the selected database with the Gateway log. |
@@ -229,7 +229,7 @@ Extra ordinary passive points required by a valid retained tree are reported.
 
 Malformed builds, incompatible tree/class versions, invalid native layouts, impossible gem values, excessive passive
 budgets, Ruthless imports and name/account failures remain errors before creation.
-The exporter targets the server's 3.29.3b extracted data; PoB calculation parity is not promised.
+The exporter targets the server's 3.29.3x (`3.29.3b` / `3.29.3c` / `3.29.3d`) game data; PoB calculation parity is not promised.
 
 ## Validated native result
 
