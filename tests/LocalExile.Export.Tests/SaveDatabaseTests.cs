@@ -507,6 +507,88 @@ public sealed class SaveDatabaseTests : IDisposable
         Assert.DoesNotContain("StaleLeague", leagues);
     }
 
+    // ---------------------------------------------------------------- Character Import Tests
+
+    [Fact]
+    public void Import_reads_a_relational_character_as_path_of_building_character_json_without_writing()
+    {
+        var (charsPath, authPath) = CreateSplitRelationalDb();
+        WithDb(charsPath, db =>
+        {
+            Exec(db, """
+                INSERT INTO account_characters(id, account_id, name, class, level, league, area_id, created_utc, last_played_utc, last_town, portrait)
+                VALUES($id, $acct, 'RelWitch', 3, 88, 'Standard', '1_1_town', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '1_1_town', 0)
+                """, ("$id", Guid.NewGuid().ToString()), ("$acct", _accountId));
+            long save = (long)Scalar(db, """
+                INSERT INTO character_saves(name, has_inventories, passives, pantheon_major, pantheon_minor)
+                VALUES('RelWitch', 1, '[10, 11, 12]', 'TheBrineKing', 'Gruthkul') RETURNING id
+                """)!;
+            Exec(db, "INSERT INTO character_masteries VALUES($s, 12, 500)", ("$s", save));
+            const string columns = """
+                character, inventory, role, parent, ord, placement, x, y, type, item_level, quality, charges, stack_size, sockets, links,
+                gem_experience, rarity, identified, has_mods, gem_variant, corrupted, fractured, mirrored, gem_flags,
+                defence_base_roll, influences, split, synthesised, foreseeing, foresee_seed
+                """;
+            long vest = (long)Scalar(db, $"""
+                INSERT INTO items({columns}) VALUES($s, 1, 'placed', NULL, 0, 1, 0, 0, $vest, 70, 12, 0, 1, '[1, 3]', '[2]',
+                    0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0) RETURNING id
+                """, ("$s", save), ("$vest", (long)VestHash))!;
+            Exec(db, $"""
+                INSERT INTO items({columns}) VALUES($s, NULL, 'socketed', $vest, 1, NULL, NULL, NULL, $gem, 1, 7, 0, 1, NULL, NULL,
+                    0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                """, ("$s", save), ("$vest", vest), ("$gem", (long)GemHash));
+            long ring = (long)Scalar(db, $"""
+                INSERT INTO items({columns}) VALUES($s, 6, 'placed', NULL, 0, 2, 0, 0, $ring, 75, 0, 0, 1, NULL, NULL,
+                    0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) RETURNING id
+                """, ("$s", save), ("$ring", (long)RingHash))!;
+            Exec(db, "INSERT INTO item_mods VALUES($i, 0, 'Strength1', 5, '[15]')", ("$i", ring));
+        });
+        string before = Sha256(charsPath), authBefore = Sha256(authPath);
+
+        var reply = RunRequest(new { operation = "import", database = charsPath, account = "alice", name = "RelWitch" }, out int code);
+        Assert.True(code == 0, reply.GetRawText());
+        Assert.True(reply.GetProperty("ok").GetBoolean());
+        var character = reply.GetProperty("character");
+        Assert.Equal("RelWitch", character.GetProperty("name").GetString());
+        Assert.Equal("Witch", character.GetProperty("class").GetString());
+        Assert.Equal(88, character.GetProperty("level").GetInt32());
+
+        var passives = character.GetProperty("passives");
+        Assert.Equal([10, 11, 12], passives.GetProperty("hashes").EnumerateArray().Select(h => h.GetInt32()));
+        Assert.Equal(500, passives.GetProperty("mastery_effects").GetProperty("12").GetInt32());
+        Assert.Equal("TheBrineKing", passives.GetProperty("pantheon_major").GetString());
+        Assert.Equal("Gruthkul", passives.GetProperty("pantheon_minor").GetString());
+
+        var equipment = character.GetProperty("equipment").EnumerateArray().ToList();
+        var body = Assert.Single(equipment, e => e.GetProperty("inventoryId").GetString() == "BodyArmour");
+        Assert.Equal("Plate Vest", body.GetProperty("typeLine").GetString());
+        Assert.True(body.GetProperty("corrupted").GetBoolean());
+        Assert.Equal(["R", "B"], body.GetProperty("sockets").EnumerateArray().Select(s => s.GetProperty("sColour").GetString()));
+        var gem = Assert.Single(body.GetProperty("socketedItems").EnumerateArray());
+        Assert.Equal("Fireball", gem.GetProperty("typeLine").GetString());
+        Assert.Equal(1, gem.GetProperty("socket").GetInt32());
+
+        var ringJson = Assert.Single(equipment, e => e.GetProperty("inventoryId").GetString() == "Ring");
+        Assert.Equal("Iron Ring", ringJson.GetProperty("typeLine").GetString());
+        Assert.Contains("+15 to Strength", ringJson.GetProperty("explicitMods").EnumerateArray().Select(m => m.GetString()));
+
+        var summary = reply.GetProperty("summary");
+        Assert.Equal(2, summary.GetProperty("items").GetInt32());
+        Assert.Equal(1, summary.GetProperty("gems").GetInt32());
+        Assert.Equal(before, Sha256(charsPath));
+        Assert.Equal(authBefore, Sha256(authPath));
+    }
+
+    [Fact]
+    public void Import_names_a_character_the_account_does_not_have()
+    {
+        var (charsPath, _) = CreateSplitRelationalDb();
+        var reply = RunRequest(new { operation = "import", database = charsPath, account = "alice", name = "NoSuchGuy" }, out int code);
+        Assert.NotEqual(0, code);
+        Assert.False(reply.GetProperty("ok").GetBoolean());
+        Assert.Contains("NoSuchGuy", reply.GetProperty("error").GetString());
+    }
+
     // ---------------------------------------------------------------- Item Preview, Copy Command & Item Send Tests
 
     [Fact]

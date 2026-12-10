@@ -50,8 +50,8 @@ static class ExportCommand
 
     static object Execute(Request request, Func<int, GatewayState.Snapshot>? gateway = null)
     {
-        if (request.Operation is not ("inspect" or "preview" or "export" or "item-preview" or "item-send"))
-            throw new ArgumentException("Choose inspect, preview, export, item-preview or item-send.");
+        if (request.Operation is not ("inspect" or "preview" or "export" or "item-preview" or "item-send" or "import"))
+            throw new ArgumentException("Choose inspect, preview, export, item-preview, item-send or import.");
         string database = ExistingLocalFile(request.Database);
         using var session = SaveDatabase.Open(database, write: false);
         var connection = session.Connection;
@@ -64,6 +64,8 @@ static class ExportCommand
                 characters = ItemSend.Characters(connection, layout, accounts, request.Account),
                 leagues = SaveDatabase.Leagues(connection, layout), serverVersion = version, next = "Select an existing account, a new name and the game's league; then Preview." };
         if (data is null) throw new ArgumentException("Select the LocalExile data folder containing client.db (or tables and item-types.json).");
+        if (request.Operation == "import")
+            return CharacterImport.Execute(request, data, connection, layout, accounts, version);
         if (request.Operation.StartsWith("item-", StringComparison.Ordinal))
             return ItemSend.Execute(request, database, data, connection, layout, accounts, version, gateway);
         if (request.Account is null || request.Name is null || !ValidName(request.Name))

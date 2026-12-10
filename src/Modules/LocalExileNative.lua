@@ -98,7 +98,7 @@ function M.Run(executable, input, timeoutMs)
 			local peek=kernel.PeekNamedPipe(outRead[0],nil,0,nil,available,nil)
 			if peek ~= 0 and available[0]>0 then
 				assert(kernel.ReadFile(outRead[0],buffer,math.min(8192,tonumber(available[0])),read,nil) ~= 0, "Cannot read exporter result")
-				length=length+tonumber(read[0]); assert(length<=128*1024,"Exporter response exceeds 128 KiB")
+				length=length+tonumber(read[0]); assert(length<=4*1024*1024,"Exporter response exceeds 4 MiB")
 				chunks[#chunks+1]=ffi.string(buffer,read[0])
 			elseif kernel.WaitForSingleObject(process,0)==0 then break
 			elseif tonumber(kernel.GetTickCount64())>deadline then error("Exporter timed out. Refresh the character list before retrying; a completed character is never replaced.")

@@ -148,6 +148,111 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         return [.. values.Select(v => v!.Value)];
     }
 
+    /// <summary>
+    /// The lines PoB shows for a native modifier with these stat values: the inverse of <see cref="Resolve"/>. Each stat
+    /// takes the token <see cref="StatValues"/> would read it from (its own range, or the next varying number), and its
+    /// value is written there: as is for its own range or one of the same size whose roll bounds differ, divided by the
+    /// scale for a number shown in other units (0.2-0.4% for 20-40), in proportion otherwise. A fixed number stays as PoB
+    /// wrote it unless a fixed stat of the same size says otherwise. A line whose stats are all zero is left out, as the game hides it. Null: PoB has no text for
+    /// the modifier.
+    /// </summary>
+    public IReadOnlyList<string>? Render(ModCatalog.Mod mod, IReadOnlyList<int> values)
+    {
+        if (!entries.TryGetValue(mod.Id, out var lines)) return null;
+        var tokens = lines.SelectMany(Tokens).ToArray();
+        // Per token: the stat written there and the factor its value is shown with (NaN: in proportion to the ranges).
+        var stat = Enumerable.Repeat(-1, tokens.Length).ToArray();
+        var sign = new double[tokens.Length];
+        var free = Enumerable.Range(0, tokens.Length).ToList();
+        int count = Math.Min(mod.Stats.Count, values.Count);
+        var assigned = new bool[count];
+        for (int s = 0; s < count; s++)
+        {
+            var row = mod.Stats[s];
+            if (row.Min == row.Max) continue;
+            foreach (int direction in new[] { 1, -1 })
+            {
+                int token = free.FirstOrDefault(i => tokens[i].Low != tokens[i].High && Same(tokens[i], row, direction), -1);
+                if (token < 0) continue;
+                (stat[token], sign[token], assigned[s]) = (s, direction, true); free.Remove(token);
+                break;
+            }
+        }
+        for (int s = 0; s < count; s++)
+        {
+            var row = mod.Stats[s];
+            if (assigned[s] || row.Min == row.Max) continue;
+            int token = free.FirstOrDefault(i => tokens[i].Low != tokens[i].High, -1);
+            if (token < 0) break;
+            (stat[token], sign[token], assigned[s]) = (s, Scale(tokens[token], row), true); free.Remove(token);
+        }
+        // A fixed stat shown as the same fixed number (a unique's "+30% to Quality of Socketed Gems") takes its saved value.
+        for (int s = 0; s < count; s++)
+        {
+            var row = mod.Stats[s];
+            if (assigned[s] || row.Min != row.Max || row.Min == 0) continue;
+            foreach (int direction in new[] { 1, -1 })
+            {
+                int token = free.FirstOrDefault(i => tokens[i].Low == tokens[i].High && Math.Abs(direction * tokens[i].Low - row.Min) < 1e-6, -1);
+                if (token < 0) continue;
+                (stat[token], sign[token], assigned[s]) = (s, direction, true); free.Remove(token);
+                break;
+            }
+        }
+
+        var result = new List<string>();
+        int next = 0;
+        foreach (string line in lines)
+        {
+            int written = 0, zero = 0;
+            string text = Number.Replace(line, match =>
+            {
+                int t = next++;
+                if (stat[t] < 0) return match.Value;
+                var row = mod.Stats[stat[t]];
+                int value = values[stat[t]];
+                written++;
+                if (value == 0) zero++;
+                double shown = !double.IsNaN(sign[t]) ? sign[t] * value
+                    : tokens[t].Low + (tokens[t].High - tokens[t].Low) * (value - row.Min) / (double)(row.Max - row.Min);
+                return Format(shown, Decimals(match.Value), match.Value.StartsWith('+'));
+            });
+            if (written > 0 && zero == written) continue;
+            result.Add(text);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The factor a stat's value is shown with on a token whose range is not its own: the unit conversion when both
+    /// bounds scale by the same factor, plus or minus one when the numbers are the same size (the roll bounds of this
+    /// client and PoB's text differ), NaN when the value can only be mapped in proportion.
+    /// </summary>
+    static double Scale(Token token, ModCatalog.ModStat stat)
+    {
+        foreach (int direction in new[] { 1, -1 })
+        {
+            double low = direction * token.Low, high = direction * token.High;
+            if (high == 0 || low == 0 || stat.Max == 0) continue;
+            double factor = high / stat.Max;
+            if (factor > 0 && Math.Abs(low - stat.Min * factor) < 1e-6 * Math.Max(1, Math.Abs(low))) return direction * factor;
+        }
+        double tokenSize = Math.Max(Math.Abs(token.Low), Math.Abs(token.High)), statSize = Math.Max(Math.Abs(stat.Min), Math.Abs(stat.Max));
+        if (tokenSize == 0 || statSize == 0 || statSize > tokenSize * 2 || tokenSize > statSize * 2) return double.NaN;
+        bool tokenNegative = token.Low + token.High < 0, statNegative = stat.Min + stat.Max < 0;
+        return tokenNegative == statNegative ? 1 : -1;
+    }
+
+    static int Decimals(string token) => Regex.Matches(token, @"\.(\d+)").Select(m => m.Groups[1].Length).DefaultIfEmpty(0).Max();
+
+    static string Format(double value, int decimals, bool plus)
+    {
+        double rounded = Math.Round(value, decimals, MidpointRounding.AwayFromZero);
+        if (rounded == 0) rounded = 0; // no "-0"
+        string text = rounded.ToString(decimals == 0 ? "0" : "0." + new string('#', decimals), CultureInfo.InvariantCulture);
+        return plus && rounded >= 0 ? "+" + text : text;
+    }
+
     static bool Same(Token token, ModCatalog.ModStat stat, int sign)
     {
         double low = Math.Min(sign * token.Low, sign * token.High), high = Math.Max(sign * token.Low, sign * token.High);

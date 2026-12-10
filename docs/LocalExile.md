@@ -1,6 +1,7 @@
 # Export to LocalExile — external SQLite integration
 
-This evryBuild edition creates new characters directly in a local LocalExile save database.
+This evryBuild edition creates new characters directly in a local LocalExile save database, and imports existing
+characters from it into Path of Building to see their DPS and defences.
 No API, account token, HTTP port, background receiver, or LocalExile source modification is required.
 Normal LocalExile server/client setup and its extracted game data are still required to play.
 The exporter does not modify the game archive or install server code.
@@ -125,6 +126,33 @@ fractured modifiers or the mirrored state; **Send** keeps those.
 Uniques get their exact modifiers from the server's catalogue, and other lines are matched as described in
 [current encoding limits](#current-encoding-limits).
 Ruthless characters are refused, and a character needs a save first, so log in with it once.
+
+## Import a character
+
+To see a LocalExile character's DPS, defences and so on, load it into the current build, as PoB's own character
+import does for the official game. On **Import/Export Build**, click **Import from LocalExile**. Choose the save
+database and the account (the dialog reuses the last ones and inspects at once), pick the character and click
+**Import**. Then close the dialog. Start from a new build if you want to keep the one that is open.
+
+The import brings in:
+
+- the class, ascendancy, level, pantheon, allocated passives, mastery choices, tattoos and cluster jewel passives;
+- equipped items (both weapon sets, flasks and the third ring slot) with their modifiers, sockets, links, influences,
+  corruption and the armour, evasion and energy shield base rolls;
+- socketed gems with their level, quality and transfigured version, and abyss jewels;
+- jewels socketed in the passive tree.
+
+As with PoB's own import, tick what to replace: the tree and jewels, the items and skills, or both. **Delete jewels**,
+**Delete equipment** and **Delete skills** clear the build's old ones first, and **Ignore weapon swap** leaves the
+second weapon set out. Buffs, charges and the enemy are not part of a save: set them on the
+**Configuration** tab, and choose the main skill on the **Skills** tab if PoB picked a different one.
+
+The database is opened read-only; nothing in the save changes, and the import works while LocalExile runs. It reads
+the save as the server last wrote it. If a recent change is missing, log out (or stop the Gateway) so the server
+writes the save, then import again. The dialog lists what PoB could not take: a modifier PoB has no text for, a
+tattoo PoB does not know (that passive keeps its own stats), or a cluster jewel passive PoB's layout has no place for.
+Ruthless characters are imported too, but PoB calculates them as normal characters. Animated Guardian equipment, the
+inventory and the stash are not imported.
 
 ## Troubleshooting
 
