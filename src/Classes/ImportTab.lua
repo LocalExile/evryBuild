@@ -791,6 +791,14 @@ function ImportTabClass:ImportItem(itemData, slotName, ignoreWeaponSwap, itemSet
 			end
 		end
 	end
+	if itemData.clusterJewelSkill and self.build.data.clusterJewels then
+		-- evryBuild's LocalExile import names the cluster jewel small-passive theme by PassiveSkills Id.
+		local cluster = self.build.data.clusterJewels.jewels[item.baseName]
+		local skill = cluster and cluster.skills[itemData.clusterJewelSkill]
+		if skill and skill.enchant then
+			t_insert(item.enchantModLines, { line = table.concat(skill.enchant, "\n"), crafted = true })
+		end
+	end
 	if itemData.scourgeMods then
 		for _, line in ipairs(itemData.scourgeMods) do
 			for line in line:gmatch("[^\n]+") do

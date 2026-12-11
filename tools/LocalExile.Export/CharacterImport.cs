@@ -61,7 +61,7 @@ static class CharacterImport
         var words = LoadWords(data, out var wordRows);
         var tree = new PassiveTree(data);
         var text = ModText.Embedded;
-        var context = new ItemContext(catalog, types, words, UniqueArt(data, wordRows), tree, text, warnings);
+        var context = new ItemContext(catalog, types, words, UniqueArt(data, wordRows), tree, text, LoadClusterThemes(data), warnings);
 
         var equipment = new List<JsonObject>();
         var jewels = new List<JsonObject>();
@@ -128,7 +128,7 @@ static class CharacterImport
     }
 
     sealed class ItemContext(ItemCatalog catalog, Dictionary<uint, ItemCatalog.BaseType> types, Dictionary<uint, string> words,
-        Dictionary<ushort, string> uniqueArt, PassiveTree tree, ModText text, List<string> warnings)
+        Dictionary<ushort, string> uniqueArt, PassiveTree tree, ModText text, IReadOnlyList<string> clusterThemes, List<string> warnings)
     {
         static readonly string[] Colours = ["", "R", "G", "B", "W", "A", "DV"];
         static readonly (byte Bit, string Name)[] InfluenceNames =
@@ -193,7 +193,7 @@ static class CharacterImport
             {
                 if (saved.Section == ModSection.Hidden) continue;
                 var mod = catalog.Mods.ById(saved.Id);
-                var lines = mod is null ? null : Allocates(mod, saved.Values) ?? text.Render(mod, saved.Values);
+                var lines = mod is null ? null : ClusterEnchants(mod, saved.Values, json) ?? Allocates(mod, saved.Values) ?? text.Render(mod, saved.Values);
                 if (lines is null) { missing.Add(saved.Id); continue; }
                 foreach (string line in lines)
                 {
@@ -273,6 +273,28 @@ static class CharacterImport
 
         string Word(uint hash) => words.TryGetValue(hash, out var word) ? word : "";
 
+        /// <summary>Cluster jewel passive-count enchant (JewelExpansionPassiveNodes) stores [themeRow+1, count] with
+        /// 0..0 stat bounds in Mods.dat; emit the exact count line and PoB's clusterJewelSkill id.</summary>
+        IReadOnlyList<string>? ClusterEnchants(ModCatalog.Mod mod, IReadOnlyList<int> values, JsonObject json)
+        {
+            int countIndex = Enumerable.Range(0, Math.Min(mod.Stats.Count, values.Count)).FirstOrDefault(i =>
+                mod.Stats[i].Id == "local_jewel_expansion_passive_node_count" && mod.Stats[i].Min == 0 && mod.Stats[i].Max == 0, -1);
+            if (countIndex < 0) return null;
+            var result = new List<string>();
+            if (values[countIndex] > 0) result.Add($"Adds {values[countIndex]} Passive Skills");
+            int themeIndex = Enumerable.Range(0, Math.Min(mod.Stats.Count, values.Count)).FirstOrDefault(i =>
+                mod.Stats[i].Id == "local_jewel_expansion_passive_node_index", -1);
+            if (themeIndex >= 0)
+            {
+                int theme = values[themeIndex];
+                if (theme >= 1 && theme <= clusterThemes.Count && clusterThemes[theme - 1].Length > 0)
+                    json["clusterJewelSkill"] = clusterThemes[theme - 1];
+                else if (theme == 0)
+                    result.Add("Added Small Passive Skills grant nothing");
+            }
+            return result;
+        }
+
         /// <summary>Anointments and Forbidden Flesh/Flame save the granted passive's graph id; PoB reads its name
         /// ("Allocates Forbidden Power if you have the matching modifier on Forbidden Flame").</summary>
         IReadOnlyList<string>? Allocates(ModCatalog.Mod mod, IReadOnlyList<int> values)
@@ -332,6 +354,21 @@ static class CharacterImport
             set.Add(words[word]);
         }
         foreach (var (hash, set) in names) if (set.Count == 1) result[hash] = set.First();
+        return result;
+    }
+
+    static List<string> LoadClusterThemes(string data)
+    {
+        var result = new List<string>();
+        using var skills = ClientData.TryReadTable(data, "PassiveTreeExpansionSkills");
+        using var passives = ClientData.TryReadTable(data, "PassiveSkills");
+        if (skills is null || passives is null) return result;
+        var ids = passives.RootElement.EnumerateArray().Select(r => r.GetProperty("Id").GetString() ?? "").ToArray();
+        foreach (var row in skills.RootElement.EnumerateArray())
+        {
+            int key = row.TryGetProperty("PassiveSkillsKey", out var k) && k.ValueKind == JsonValueKind.Number ? k.GetInt32() : -1;
+            result.Add(key >= 0 && key < ids.Length ? ids[key] : "");
+        }
         return result;
     }
 

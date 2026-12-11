@@ -589,6 +589,65 @@ public sealed class SaveDatabaseTests : IDisposable
         Assert.Contains("NoSuchGuy", reply.GetProperty("error").GetString());
     }
 
+    [Fact]
+    public void Import_renders_cluster_jewel_passive_count_and_small_passive_theme()
+    {
+        File.WriteAllText(Path.Combine(_data, "tables", "Stats.json"), JsonSerializer.Serialize(new[]
+        {
+            new { Id = "additional_strength", IsLocal = false },
+            new { Id = "additional_dexterity", IsLocal = false },
+            new { Id = "special_unique_stat", IsLocal = false },
+            new { Id = "local_jewel_expansion_passive_node_index", IsLocal = true },
+            new { Id = "local_jewel_expansion_passive_node_count", IsLocal = true },
+        }));
+        File.WriteAllText(Path.Combine(_data, "tables", "PassiveSkills.json"), JsonSerializer.Serialize(new object[]
+        {
+            new { PassiveSkillGraphId = 10, Id = "WitchStart", Name = "Witch", Characters = new[] { 0 }, Stats = Array.Empty<int>(), Stat1Value = 0,
+                SkillPointsGranted = 0, AscendancyKey = (int?)null, IsExpansion = false, IsMultipleChoice = false, MasteryGroup = (int?)null, SkillType = 0, DescendancyKey = (int?)null },
+            new { PassiveSkillGraphId = 13, Id = "affliction_lightning_damage", Name = "Lightning Damage", Characters = Array.Empty<int>(), Stats = Array.Empty<int>(), Stat1Value = 0,
+                SkillPointsGranted = 0, AscendancyKey = (int?)null, IsExpansion = true, IsMultipleChoice = false, MasteryGroup = (int?)null, SkillType = 0, DescendancyKey = (int?)null },
+        }));
+        File.WriteAllText(Path.Combine(_data, "tables", "PassiveTreeExpansionSkills.json"), JsonSerializer.Serialize(new[]
+        {
+            new { PassiveSkillsKey = 1, PassiveTreeExpansionJewelSizesKey = 2 },
+        }));
+        File.WriteAllText(Path.Combine(_data, "tables", "Mods.json"), JsonSerializer.Serialize(new object[]
+        {
+            new Dictionary<string, object?>
+            {
+                ["Id"] = "JewelExpansionPassiveNodes", ["HASH16"] = 201, ["Name"] = "", ["Domain"] = 21, ["GenerationType"] = 10, ["Level"] = 1,
+                ["StatsKey1"] = 3, ["StatsKey2"] = 4, ["StatsKey3"] = null, ["Stat1Min"] = 0, ["Stat1Max"] = 0, ["Stat2Min"] = 0, ["Stat2Max"] = 0,
+                ["Families"] = Array.Empty<int>(), ["SpawnWeight_TagsKeys"] = Array.Empty<int>(), ["SpawnWeight_Values"] = Array.Empty<int>(),
+                ["GenerationWeight_TagsKeys"] = Array.Empty<int>(), ["GenerationWeight_Values"] = Array.Empty<int>(), ["IsEssenceOnlyModifier"] = false,
+            },
+        }));
+        var (charsPath, _) = CreateSplitRelationalDb();
+        WithDb(charsPath, db =>
+        {
+            Exec(db, """
+                INSERT INTO account_characters(id, account_id, name, class, level, league, area_id, created_utc, last_played_utc, last_town, portrait)
+                VALUES($id, $acct, 'ClusterChar', 3, 90, 'Standard', '1_1_town', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '1_1_town', 0)
+                """, ("$id", Guid.NewGuid().ToString()), ("$acct", _accountId));
+            long save = (long)Scalar(db, "INSERT INTO character_saves(name, has_inventories, passives) VALUES('ClusterChar', 1, '[10]') RETURNING id")!;
+            const string cols = "character, inventory, role, parent, ord, placement, x, y, type, item_level, quality, charges, stack_size, gem_experience, rarity, identified, has_mods, gem_variant, corrupted, fractured, mirrored, gem_flags, defence_base_roll, influences, split, synthesised, foreseeing, foresee_seed";
+            long j1 = (long)Scalar(db, $"INSERT INTO items({cols}) VALUES($s, 23, 'placed', NULL, 0, 1, 0, 0, $t, 84, 0, 0, 1, 0, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) RETURNING id",
+                ("$s", save), ("$t", (long)RingHash))!;
+            Exec(db, "INSERT INTO item_mods VALUES($i, 0, 'JewelExpansionPassiveNodes', 6, '[1, 8]')", ("$i", j1));
+            long j2 = (long)Scalar(db, $"INSERT INTO items({cols}) VALUES($s, 23, 'placed', NULL, 1, 2, 1, 0, $t, 84, 0, 0, 1, 0, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) RETURNING id",
+                ("$s", save), ("$t", (long)RingHash))!;
+            Exec(db, "INSERT INTO item_mods VALUES($i, 0, 'JewelExpansionPassiveNodes', 6, '[0, 4]')", ("$i", j2));
+        });
+
+        var reply = RunRequest(new { operation = "import", database = charsPath, account = "alice", name = "ClusterChar" }, out int code);
+        Assert.True(code == 0, reply.GetRawText());
+        var jewels = reply.GetProperty("character").GetProperty("jewels").EnumerateArray().ToList();
+        Assert.Equal(2, jewels.Count);
+        Assert.Equal(["Adds 8 Passive Skills"], jewels[0].GetProperty("enchantMods").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal("affliction_lightning_damage", jewels[0].GetProperty("clusterJewelSkill").GetString());
+        Assert.Equal(["Adds 4 Passive Skills", "Added Small Passive Skills grant nothing"], jewels[1].GetProperty("enchantMods").EnumerateArray().Select(e => e.GetString()));
+        Assert.False(jewels[1].TryGetProperty("clusterJewelSkill", out _));
+    }
+
     // ---------------------------------------------------------------- Item Preview, Copy Command & Item Send Tests
 
     [Fact]
