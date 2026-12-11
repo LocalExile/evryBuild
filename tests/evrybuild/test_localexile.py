@@ -355,6 +355,8 @@ class IntegrationTests(unittest.TestCase):
             local text=c.results.buf
             assert(text:find('Imported Duelist: Slayer level 12',1,true), text)
             assert(text:find('Tattoo PoB Lacks',1,true) and text:find('One mod had no text.',1,true), text)
+            local itemsOnly=M.ApplyImport(tab,{name='Duelist',passives={skill_overrides={['200']={name='Tattoo PoB Lacks'}}}},{tree=false,items=true})
+            assert(#itemsOnly==0, 'items-only import should not report skipped tattoos')
         ''')
 
     def test_import_needs_a_character_and_something_ticked(self):

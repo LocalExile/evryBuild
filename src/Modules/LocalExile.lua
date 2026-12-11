@@ -313,7 +313,7 @@ end
 function M.ApplyImport(tab, character, options)
     local skipped={}
     local overrides=character.passives and character.passives.skill_overrides
-    if overrides then
+    if options.tree and overrides then
         local spec=tab.build.spec
         local known=spec and spec.tree and spec.tree.tattoo and spec.tree.tattoo.nodes or {}
         for node,override in pairs(overrides) do

@@ -722,6 +722,89 @@ public sealed class SaveDatabaseTests : IDisposable
         Assert.Equal([10, 11, 12], legacy.GetProperty("character").GetProperty("passives").GetProperty("hashes").EnumerateArray().Select(h => h.GetInt32()));
     }
 
+    [Fact]
+    public void Import_preserves_catalysts_fractured_order_on_missing_text_and_signed_negative_anoint_hashes()
+    {
+        File.WriteAllText(Path.Combine(_data, "tables", "Stats.json"), JsonSerializer.Serialize(new[]
+        {
+            new { Id = "additional_strength", IsLocal = false },
+            new { Id = "mod_granted_passive_hash", IsLocal = false },
+            new { Id = "unmapped_stat", IsLocal = false },
+        }));
+        File.WriteAllText(Path.Combine(_data, "tables", "PassiveSkills.json"), JsonSerializer.Serialize(new object[]
+        {
+            new { PassiveSkillGraphId = 10, Id = "WitchStart", Name = "Witch", Characters = new[] { 0 }, Stats = Array.Empty<int>(), Stat1Value = 0,
+                SkillPointsGranted = 0, AscendancyKey = (int?)null, IsExpansion = false, IsMultipleChoice = false, MasteryGroup = (int?)null, SkillType = 0, DescendancyKey = (int?)null },
+            new { PassiveSkillGraphId = 42917, Id = "HighIdNotable", Name = "Whirling Barrier", Characters = Array.Empty<int>(), Stats = Array.Empty<int>(), Stat1Value = 0,
+                SkillPointsGranted = 0, AscendancyKey = (int?)null, IsExpansion = false, IsMultipleChoice = false, MasteryGroup = (int?)null, SkillType = 0, DescendancyKey = (int?)null },
+        }));
+        File.WriteAllText(Path.Combine(_data, "tables", "Tags.json"), JsonSerializer.Serialize(new[]
+        {
+            new { Id = "default" },
+            new { Id = "attribute" },
+        }));
+        File.WriteAllText(Path.Combine(_data, "tables", "ModEffectStats.json"), JsonSerializer.Serialize(new[]
+        {
+            new { TagsKeys = new[] { 1 }, ApplyToExplicit = true, ApplyToImplicit = true, ApplyToPrefix = false, ApplyToSuffix = false, ApplyToEnchant = false },
+        }));
+        File.WriteAllText(Path.Combine(_data, "tables", "AlternateQualityTypes.json"), JsonSerializer.Serialize(new[]
+        {
+            new { Id = "JewelleryElementalQuality", Description = "Quality (Elemental Damage Modifiers)", ModEffectStat = (int?)null },
+            new { Id = "JewelleryDefensesQuality", Description = "Quality (Defence Modifiers)", ModEffectStat = (int?)0 },
+        }));
+        File.WriteAllText(Path.Combine(_data, "tables", "Mods.json"), JsonSerializer.Serialize(new object[]
+        {
+            new Dictionary<string, object?>
+            {
+                ["Id"] = "Strength1", ["HASH16"] = 101, ["Name"] = "of the Brute", ["Domain"] = 1, ["GenerationType"] = 2, ["Level"] = 1,
+                ["StatsKey1"] = 0, ["StatsKey2"] = null, ["Stat1Min"] = 8, ["Stat1Max"] = 20, ["Families"] = Array.Empty<int>(),
+                ["SpawnWeight_TagsKeys"] = Array.Empty<int>(), ["SpawnWeight_Values"] = Array.Empty<int>(),
+                ["GenerationWeight_TagsKeys"] = Array.Empty<int>(), ["GenerationWeight_Values"] = Array.Empty<int>(), ["IsEssenceOnlyModifier"] = false,
+                ["ImplicitTagsKeys"] = new[] { 1 },
+            },
+            new Dictionary<string, object?>
+            {
+                ["Id"] = "NoPobTextExplicit", ["HASH16"] = 102, ["Name"] = "", ["Domain"] = 1, ["GenerationType"] = 1, ["Level"] = 1,
+                ["StatsKey1"] = 2, ["StatsKey2"] = null, ["Stat1Min"] = 1, ["Stat1Max"] = 1, ["Families"] = Array.Empty<int>(),
+                ["SpawnWeight_TagsKeys"] = Array.Empty<int>(), ["SpawnWeight_Values"] = Array.Empty<int>(),
+                ["GenerationWeight_TagsKeys"] = Array.Empty<int>(), ["GenerationWeight_Values"] = Array.Empty<int>(), ["IsEssenceOnlyModifier"] = false,
+            },
+            new Dictionary<string, object?>
+            {
+                ["Id"] = "GrantedPassive", ["HASH16"] = 103, ["Name"] = "", ["Domain"] = 1, ["GenerationType"] = 10, ["Level"] = 1,
+                ["StatsKey1"] = 1, ["StatsKey2"] = null, ["Stat1Min"] = 0, ["Stat1Max"] = 0, ["Families"] = Array.Empty<int>(),
+                ["SpawnWeight_TagsKeys"] = Array.Empty<int>(), ["SpawnWeight_Values"] = Array.Empty<int>(),
+                ["GenerationWeight_TagsKeys"] = Array.Empty<int>(), ["GenerationWeight_Values"] = Array.Empty<int>(), ["IsEssenceOnlyModifier"] = false,
+            },
+        }));
+        var (charsPath, _) = CreateSplitRelationalDb();
+        WithDb(charsPath, db =>
+        {
+            Exec(db, """
+                INSERT INTO account_characters(id, account_id, name, class, level, league, area_id, created_utc, last_played_utc, last_town, portrait)
+                VALUES($id, $acct, 'EdgeChar', 3, 90, 'Standard', '1_1_town', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '1_1_town', 0)
+                """, ("$id", Guid.NewGuid().ToString()), ("$acct", _accountId));
+            long save = (long)Scalar(db, "INSERT INTO character_saves(name, has_inventories, passives) VALUES('EdgeChar', 1, '[10]') RETURNING id")!;
+            const string cols = "character, inventory, role, parent, ord, placement, x, y, type, item_level, quality, charges, stack_size, gem_experience, rarity, identified, has_mods, gem_variant, corrupted, fractured, mirrored, gem_flags, defence_base_roll, influences, split, synthesised, foreseeing, foresee_seed, alternate_quality_type";
+            long ring = (long)Scalar(db, $"INSERT INTO items({cols}) VALUES($s, 6, 'placed', NULL, 0, 1, 0, 0, $t, 86, 20, 0, 1, 0, 2, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1) RETURNING id",
+                ("$s", save), ("$t", (long)RingHash))!;
+            Exec(db, "INSERT INTO item_mods VALUES($i, 0, 'NoPobTextExplicit', 5, '[1]')", ("$i", ring));
+            Exec(db, "INSERT INTO item_mods VALUES($i, 1, 'Strength1', 5, '[15]')", ("$i", ring));
+            Exec(db, "INSERT INTO item_mods VALUES($i, 2, 'GrantedPassive', 6, '[-22619]')", ("$i", ring)); // unchecked((short)42917)
+        });
+
+        var reply = RunRequest(new { operation = "import", database = charsPath, account = "alice", name = "EdgeChar" }, out int code);
+        Assert.True(code == 0, reply.GetRawText());
+        var ringJson = Assert.Single(reply.GetProperty("character").GetProperty("equipment").EnumerateArray());
+        var prop = Assert.Single(ringJson.GetProperty("properties").EnumerateArray());
+        Assert.Equal("Quality (Defense Modifiers)", prop.GetProperty("name").GetString());
+        // The second explicit mod must stay unfractured even though the fractured first explicit had no PoB text, and scales +20% (15 -> 18) from the catalyst.
+        var explicitMod = Assert.Single(ringJson.GetProperty("explicitMods").EnumerateArray());
+        Assert.Equal(JsonValueKind.String, explicitMod.ValueKind);
+        Assert.Equal("+18 to Strength", explicitMod.GetString());
+        Assert.Equal(["Allocates Whirling Barrier"], ringJson.GetProperty("enchantMods").EnumerateArray().Select(e => e.GetString()));
+    }
+
     // ---------------------------------------------------------------- Item Preview, Copy Command & Item Send Tests
 
     [Fact]

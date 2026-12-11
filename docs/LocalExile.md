@@ -136,9 +136,9 @@ database and the account (the dialog reuses the last ones and inspects at once),
 
 The import brings in:
 
-- the class, ascendancy, level, pantheon, allocated passives, mastery choices, tattoos and cluster jewel passives;
+- the class, ascendancy, Bloodline ascendancy, level, pantheon, allocated passives, mastery choices, tattoos and cluster jewel passives;
 - equipped items (both weapon sets, flasks and the third ring slot) with their modifiers, sockets, links, influences,
-  corruption and the armour, evasion and energy shield base rolls;
+  corruption, catalysts and the armour, evasion, energy shield and ward base rolls;
 - socketed gems with their level, quality and transfigured version, and abyss jewels;
 - jewels socketed in the passive tree.
 
@@ -151,8 +151,9 @@ The database is opened read-only; nothing in the save changes, and the import wo
 the save as the server last wrote it. If a recent change is missing, log out (or stop the Gateway) so the server
 writes the save, then import again. The dialog lists what PoB could not take: a modifier PoB has no text for, a
 tattoo PoB does not know (that passive keeps its own stats), or a cluster jewel passive PoB's layout has no place for.
-Ruthless characters are imported too, but PoB calculates them as normal characters. Animated Guardian equipment, the
-inventory and the stash are not imported.
+Ruthless characters are imported too (PoB loads the 3.29 Ruthless passive tree when the league name contains
+`Ruthless`, while items and gems use normal PoB calculations). Animated Guardian equipment, the inventory and the stash
+are not imported.
 
 ## Troubleshooting
 

@@ -738,7 +738,7 @@ function ImportTabClass:ImportItem(itemData, slotName, ignoreWeaponSwap, itemSet
 	if itemData.defenceBasePercentile and item.base.armour then
 		-- evryBuild's LocalExile import: the save's defence roll, as PoB's base percentile for each defence the base has.
 		item.armourData = item.armourData or { }
-		for _, defence in ipairs({ "Armour", "Evasion", "EnergyShield" }) do
+		for _, defence in ipairs({ "Armour", "Evasion", "EnergyShield", "Ward" }) do
 			if (item.base.armour[defence .. "BaseMax"] or 0) > 0 then
 				item.armourData[defence] = item.armourData[defence] or 1
 				item.armourData[defence .. "BasePercentile"] = itemData.defenceBasePercentile

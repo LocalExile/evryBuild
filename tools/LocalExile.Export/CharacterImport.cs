@@ -25,7 +25,7 @@ static class CharacterImport
         byte Fractured, bool Mirrored, bool Split, bool Synthesised, bool Foulborn, byte Influences, byte DefenceBaseRoll,
         int GemExperience, int GemVariant, IReadOnlyList<uint> Name, IReadOnlyList<SocketColour> Sockets,
         IReadOnlyList<byte> Links, IReadOnlyList<CharacterSaves.SavedMod> Mods, IReadOnlyDictionary<int, NativeItem> Socketed,
-        ushort Visual = 0);
+        ushort Visual = 0, byte? AlternateQualityType = null);
     internal sealed record Placed(byte Inventory, byte X, byte Y, NativeItem Item);
     internal sealed record NativeCharacter(string Name, CharacterClass Class, int Level, string League, string? Ascendancy,
         string? AscendancyFamily, List<ushort> Passives, List<ushort> AscendancyNodes, Dictionary<ushort, ushort> Masteries,
@@ -62,7 +62,8 @@ static class CharacterImport
         var words = LoadWords(data, out var wordRows);
         var tree = new PassiveTree(data);
         var text = ModText.Embedded;
-        var context = new ItemContext(catalog, types, words, UniqueArt(data, wordRows), tree, text, LoadClusterThemes(data), warnings);
+        var context = new ItemContext(catalog, types, words, UniqueArt(data, wordRows), tree, text,
+            LoadClusterThemes(data), LoadAlternateQualities(data), warnings);
 
         var equipment = new List<JsonObject>();
         var jewels = new List<JsonObject>();
@@ -159,7 +160,8 @@ static class CharacterImport
     }
 
     sealed class ItemContext(ItemCatalog catalog, Dictionary<uint, ItemCatalog.BaseType> types, Dictionary<uint, string> words,
-        Dictionary<ushort, string> uniqueArt, PassiveTree tree, ModText text, IReadOnlyList<string> clusterThemes, List<string> warnings)
+        Dictionary<ushort, string> uniqueArt, PassiveTree tree, ModText text, IReadOnlyList<string> clusterThemes,
+        IReadOnlyList<CatalystRule> alternateQualities, List<string> warnings)
     {
         static readonly string[] Colours = ["", "R", "G", "B", "W", "A", "DV"];
         static readonly (byte Bit, string Name)[] InfluenceNames =
@@ -183,11 +185,11 @@ static class CharacterImport
                 return null;
             }
             string baseName = PathOfBuildingBaseName(type);
+            string uniqueName = item.Name.Count > 0 ? Word(item.Name[0]) : uniqueArt.GetValueOrDefault(item.Visual, "");
             string name = item.Rarity switch
             {
                 // A unique the server made without name words is still known by its art.
-                ItemRarity.Unique => (item.Foulborn ? "Foulborn " : "") + (item.Name.Count > 0 ? Word(item.Name[0])
-                    : uniqueArt.GetValueOrDefault(item.Visual, "")),
+                ItemRarity.Unique => uniqueName.Length > 0 ? (item.Foulborn ? "Foulborn " : "") + uniqueName : "",
                 ItemRarity.Rare => string.Concat(item.Name.Select(Word)),
                 _ => "",
             };
@@ -210,8 +212,11 @@ static class CharacterImport
                 foreach (var (bit, influence) in InfluenceNames) if ((item.Influences & bit) != 0) influences[influence] = true;
                 json["influences"] = influences;
             }
+            CatalystRule? catalyst = item.Quality > 0 && item.AlternateQualityType is byte aq && aq < alternateQualities.Count
+                && alternateQualities[aq].Description.StartsWith("Quality (", StringComparison.Ordinal)
+                ? alternateQualities[aq] : null;
             if (item.Quality > 0)
-                json["properties"] = new JsonArray(Property("Quality", $"+{item.Quality}%"));
+                json["properties"] = new JsonArray(Property(catalyst?.Description ?? "Quality", $"+{item.Quality}%"));
             // evryBuild: the native defence roll is PoB's base percentile (31 steps, 32 is the minimum).
             if (type.Components.Contains("Armour") && catalog.Defences(type) is not null)
                 json["defenceBasePercentile"] = item.DefenceBaseRoll >= Item.SpecialDefenceBaseRoll ? 0
@@ -223,8 +228,14 @@ static class CharacterImport
             foreach (var saved in item.Mods)
             {
                 if (saved.Section == ModSection.Hidden) continue;
+                // LocalExile marks the first item.Fractured explicit mods as fractured (Item.FracturedIndexes).
+                bool isFractured = saved.Section == ModSection.Explicit && fractured > 0;
+                if (isFractured) fractured--;
                 var mod = catalog.Mods.ById(saved.Id);
-                var lines = mod is null ? null : ClusterEnchants(mod, saved.Values, json) ?? Allocates(mod, saved.Values) ?? text.Render(mod, saved.Values);
+                IReadOnlyList<int> values = saved.Values;
+                if (mod is not null && catalyst is not null && mod.GrantedEffects == 0 && catalyst.Matches(saved.Section, mod))
+                    values = [.. saved.Values.Select(v => (int)Math.Clamp(decimal.Truncate((decimal)v * (100 + item.Quality) / 100), int.MinValue, int.MaxValue))];
+                var lines = mod is null ? null : ClusterEnchants(mod, saved.Values, json) ?? Allocates(mod, saved.Values) ?? text.Render(mod, values);
                 if (lines is null) { missing.Add(saved.Id); continue; }
                 foreach (string line in lines)
                 {
@@ -236,13 +247,12 @@ static class CharacterImport
                         default:
                             var flags = new JsonObject();
                             if (mod!.Domain == 9) flags["crafted"] = true;
-                            else if (fractured > 0) flags["fractured"] = true;
+                            else if (isFractured) flags["fractured"] = true;
                             if (saved.Id.StartsWith("Mutated", StringComparison.Ordinal)) flags["mutated"] = true;
                             explicits.Add(flags.Count == 0 ? line : new JsonObject { ["description"] = line, ["flags"] = flags });
                             break;
                     }
                 }
-                if (saved.Section == ModSection.Explicit && mod!.Domain != 9 && fractured > 0) fractured--;
             }
             // Mods.dat rows PoB has no line for carry nothing it can calculate (socket links, hidden markers).
             if (missing.Count > 0 && missing.Any(id => catalog.Mods.ById(id) is not { } m || m.Stats.Any(s => !s.Id.Contains("socket", StringComparison.Ordinal))))
@@ -334,7 +344,8 @@ static class CharacterImport
                 mod.Stats[i].Id.StartsWith("mod_granted_passive_hash", StringComparison.Ordinal)
                 || mod.Stats[i].Id.StartsWith("unique_jewel_grants_notable_hash", StringComparison.Ordinal), -1);
             if (index < 0) return null;
-            if (values[index] is < 1 or > ushort.MaxValue || tree.Find((ushort)values[index]) is not { } node) return [];
+            int hash = values[index] is >= short.MinValue and < 0 ? unchecked((ushort)values[index]) : values[index];
+            if (hash is < 1 or > ushort.MaxValue || tree.Find((ushort)hash) is not { } node) return [];
             string? template = text.Render(mod, values)?.FirstOrDefault(l => l.StartsWith("Allocates ", StringComparison.Ordinal));
             return [template is null ? "Allocates " + node.Name
                 : System.Text.RegularExpressions.Regex.Replace(template, @"^Allocates [+-]?\d+", "Allocates " + node.Name)];
@@ -417,6 +428,61 @@ static class CharacterImport
             map.TryAdd(name, name);
         }
         return map;
+    }
+
+    sealed record CatalystRule(string Description, HashSet<string> Tags, bool Explicit, bool Implicit, bool Prefix, bool Suffix, bool Enchant)
+    {
+        public bool Matches(ModSection section, ModCatalog.Mod mod) => (section switch
+        {
+            ModSection.Implicit => Implicit,
+            ModSection.Explicit => Prefix || Suffix ? (Prefix && mod.GenerationType == 1) || (Suffix && mod.GenerationType == 2) : Explicit,
+            ModSection.Enchant => Enchant,
+            _ => false,
+        }) && (Tags.Count == 0 || mod.Tags.Any(Tags.Contains));
+    }
+
+    static List<CatalystRule> LoadAlternateQualities(string data)
+    {
+        var list = new List<CatalystRule>();
+        using var doc = ClientData.TryReadTable(data, "AlternateQualityTypes");
+        if (doc is null) return list;
+        string[] tags = [];
+        using (var t = ClientData.TryReadTable(data, "Tags"))
+            if (t is not null) tags = [.. t.RootElement.EnumerateArray().Select(r => r.GetProperty("Id").GetString() ?? "")];
+        using var effectsDoc = ClientData.TryReadTable(data, "ModEffectStats");
+        var effects = effectsDoc is not null ? effectsDoc.RootElement.EnumerateArray().ToArray() : [];
+        static bool Flag(JsonElement r, string name) => r.TryGetProperty(name, out var v)
+            && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.Number && v.GetInt32() != 0);
+        foreach (var row in doc.RootElement.EnumerateArray())
+        {
+            string desc = row.TryGetProperty("Description", out var d) ? d.GetString() ?? "" : "";
+            // PoB's ImportTab catalystMap uses American spelling ("Defense") whereas client.db uses "Defence".
+            if (desc == "Quality (Defence Modifiers)") desc = "Quality (Defense Modifiers)";
+            int effectIdx = row.TryGetProperty("ModEffectStat", out var m) && m.ValueKind == JsonValueKind.Number ? m.GetInt32() : -1;
+            if (effectIdx >= 0 && effectIdx < effects.Length)
+            {
+                var e = effects[effectIdx];
+                var tagSet = new HashSet<string>(StringComparer.Ordinal);
+                void AddTags(JsonElement arr)
+                {
+                    foreach (var el in arr.EnumerateArray())
+                        if (el.GetInt32() is int ti && ti >= 0 && ti < tags.Length) tagSet.Add(tags[ti]);
+                }
+                if (e.TryGetProperty("TagsKeys", out var tk))
+                {
+                    if (tk.ValueKind == JsonValueKind.Array) AddTags(tk);
+                    else if (tk.ValueKind == JsonValueKind.String && tk.GetString() is { } tks)
+                    {
+                        using var td = JsonDocument.Parse(tks);
+                        AddTags(td.RootElement);
+                    }
+                }
+                list.Add(new(desc, tagSet, Flag(e, "ApplyToExplicit"), Flag(e, "ApplyToImplicit"),
+                    Flag(e, "ApplyToPrefix"), Flag(e, "ApplyToSuffix"), Flag(e, "ApplyToEnchant")));
+            }
+            else list.Add(new(desc, [], false, false, false, false, false));
+        }
+        return list;
     }
 
     static List<(string Id, string Name)> LoadDescendancies(string data)
@@ -538,7 +604,8 @@ static class CharacterImport
                     [.. Longs(Column(r, "name") as string).Select(v => (uint)v)],
                     [.. Longs(Column(r, "sockets") as string).Select(v => (SocketColour)(byte)v)],
                     [.. Longs(Column(r, "links") as string).Select(v => (byte)v)],
-                    mods.GetValueOrDefault(id) ?? [], new Dictionary<int, NativeItem>(), (ushort)Long(r, "visual"));
+                    mods.GetValueOrDefault(id) ?? [], new Dictionary<int, NativeItem>(), (ushort)Long(r, "visual"),
+                    Column(r, "alternate_quality_type") is long aq and >= 0 and <= byte.MaxValue ? (byte)aq : null);
                 rows[id] = (parent, inventory, (int)Long(r, "ord"), (byte)Long(r, "x"), (byte)Long(r, "y"), r["role"] as string ?? "", item);
             }
         }
@@ -628,7 +695,8 @@ static class CharacterImport
             (byte)Number(item, "DefenceBaseRoll"), (int)Number(item, "GemExperience"), (int)Number(item, "GemVariant"),
             [.. UintArray(Get(item, "Name"))], sockets,
             Get(item, "Links") is { ValueKind: JsonValueKind.Array } links ? [.. links.EnumerateArray().Select(l => (byte)l.GetInt32())] : [],
-            mods, socketed, (ushort)Number(item, "Visual"));
+            mods, socketed, (ushort)Number(item, "Visual"),
+            Get(item, "AlternateQualityType") is { ValueKind: JsonValueKind.Number } aq && aq.TryGetInt64(out long aqv) && aqv is >= 0 and <= byte.MaxValue ? (byte)aqv : null);
     }
 
     // ---- Small readers ----
