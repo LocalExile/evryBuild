@@ -45,6 +45,9 @@ public sealed class ModTextTests : IDisposable
             Row(5, "UniqueLife", 3, 1, (5, 40, 50)),
             Row(6, "PrefixLife", 1, 1, (5, 40, 50)),
             Row(7, "CrossLife", 1, 1, (5, 1, 1)),
+            Row(8, "ManaReservation", 2, 1, (4, -5, -3)),
+            Row(9, "SpellSuppression150", 2, 1, (5, 9, 10)),
+            Row(10, "FlaskImmunity", 2, 2, (5, 6, 8)),
         }));
         mods = new ModCatalog(folder);
     }
@@ -61,6 +64,9 @@ public sealed class ModTextTests : IDisposable
         ["UniqueLife"] = ["+(40-50) to Life"],
         ["PrefixLife"] = ["+(40-50) to Life"],
         ["CrossLife"] = ["Grants Level 1 Ward"],
+        ["ManaReservation"] = ["(6-10)% increased Mana Reservation Efficiency of Skills"],
+        ["SpellSuppression150"] = ["+(13-15)% chance to Suppress Spell Damage"],
+        ["FlaskImmunity"] = ["Grants Immunity to Bleeding for (6-8) seconds if used while Bleeding", "Grants Immunity to Corrupted Blood for (6-8) seconds if used while affected by Corrupted Blood"],
     });
 
     IReadOnlyList<ModText.Found> Resolve(ItemCatalog.BaseType type, Item item, params string[] lines) =>
@@ -191,6 +197,19 @@ public sealed class ModTextTests : IDisposable
         var found = Assert.Single(Resolve(Armour, Rare, [.. lines]));
         Assert.Equal("LocalHybrid", Id(found));
         Assert.Equal([333, 61], found.Mod.Values);
+    }
+
+    [Fact]
+    public void Rendering_scales_negative_and_truncated_unit_stats_and_fills_repeated_tokens()
+    {
+        Assert.Equal(["10% increased Mana Reservation Efficiency of Skills"], Render("ManaReservation", -5));
+        Assert.Equal(["6% increased Mana Reservation Efficiency of Skills"], Render("ManaReservation", -3));
+        Assert.Equal(["+15% chance to Suppress Spell Damage"], Render("SpellSuppression150", 10));
+        Assert.Equal(["+13% chance to Suppress Spell Damage"], Render("SpellSuppression150", 9));
+        Assert.Equal([
+            "Grants Immunity to Bleeding for 7 seconds if used while Bleeding",
+            "Grants Immunity to Corrupted Blood for 7 seconds if used while affected by Corrupted Blood",
+        ], Render("FlaskImmunity", 7));
     }
 
     [Fact]

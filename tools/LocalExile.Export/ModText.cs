@@ -186,6 +186,19 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
             if (token < 0) break;
             (stat[token], sign[token], assigned[s]) = (s, Scale(tokens[token], row), true); free.Remove(token);
         }
+        // A stat shown on multiple lines (flask Bleed/Corrupted Blood and Chill/Freeze immunity suffixes).
+        foreach (int token in free.Where(i => tokens[i].Low != tokens[i].High).ToList())
+        {
+            for (int s = 0; s < count; s++)
+            {
+                var row = mod.Stats[s];
+                if (!assigned[s] || row.Min == row.Max) continue;
+                int direction = Same(tokens[token], row, 1) ? 1 : Same(tokens[token], row, -1) ? -1 : 0;
+                if (direction == 0) continue;
+                (stat[token], sign[token]) = (s, direction); free.Remove(token);
+                break;
+            }
+        }
         // A fixed stat shown as the same fixed number (a unique's "+30% to Quality of Socketed Gems") takes its saved value.
         for (int s = 0; s < count; s++)
         {
@@ -213,8 +226,16 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
                 int value = values[stat[t]];
                 written++;
                 if (value == 0) zero++;
-                double shown = !double.IsNaN(sign[t]) ? sign[t] * value
-                    : tokens[t].Low + (tokens[t].High - tokens[t].Low) * (value - row.Min) / (double)(row.Max - row.Min);
+                double shown;
+                if (!double.IsNaN(sign[t])) shown = sign[t] * value;
+                else
+                {
+                    bool inverted = (tokens[t].Low + tokens[t].High < 0) != (row.Min + row.Max < 0);
+                    double share = (value - row.Min) / (double)(row.Max - row.Min);
+                    shown = inverted
+                        ? tokens[t].High - (tokens[t].High - tokens[t].Low) * share
+                        : tokens[t].Low + (tokens[t].High - tokens[t].Low) * share;
+                }
                 return Format(shown, Decimals(match.Value), match.Value.StartsWith('+'));
             });
             if (written > 0 && zero == written) continue;
@@ -230,17 +251,27 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
     /// </summary>
     static double Scale(Token token, ModCatalog.ModStat stat)
     {
+        double smin = Math.Min(stat.Min, stat.Max), smax = Math.Max(stat.Min, stat.Max);
         foreach (int direction in new[] { 1, -1 })
         {
-            double low = direction * token.Low, high = direction * token.High;
-            if (high == 0 || low == 0 || stat.Max == 0) continue;
-            double factor = high / stat.Max;
-            if (factor > 0 && Math.Abs(low - stat.Min * factor) < 1e-6 * Math.Max(1, Math.Abs(low))) return direction * factor;
+            double low = Math.Min(direction * token.Low, direction * token.High);
+            double high = Math.Max(direction * token.Low, direction * token.High);
+            if (high == 0 || low == 0 || smax == 0) continue;
+            double factor = high / smax;
+            if (factor > 0 && Math.Abs(low - smin * factor) < 1e-6 * Math.Max(1, Math.Abs(low))) return direction * factor;
         }
         double tokenSize = Math.Max(Math.Abs(token.Low), Math.Abs(token.High)), statSize = Math.Max(Math.Abs(stat.Min), Math.Abs(stat.Max));
         if (tokenSize == 0 || statSize == 0 || statSize > tokenSize * 2 || tokenSize > statSize * 2) return double.NaN;
         bool tokenNegative = token.Low + token.High < 0, statNegative = stat.Min + stat.Max < 0;
-        return tokenNegative == statNegative ? 1 : -1;
+        int sign = tokenNegative == statNegative ? 1 : -1;
+        // Truncated unit scaling (e.g. 150% spell suppression: 9..10 -> 13..15) shifts both bounds in the same direction.
+        double lo = Math.Min(sign * token.Low, sign * token.High), hi = Math.Max(sign * token.Low, sign * token.High);
+        if (smin != 0 && smax != 0 && Math.Sign(lo) == Math.Sign(smin) && Math.Sign(hi) == Math.Sign(smax))
+        {
+            double rLow = lo / smin, rHigh = hi / smax;
+            if ((rLow > 1.25 && rHigh > 1.25) || (rLow < 0.8 && rHigh < 0.8)) return double.NaN;
+        }
+        return sign;
     }
 
     static int Decimals(string token) => Regex.Matches(token, @"\.(\d+)").Select(m => m.Groups[1].Length).DefaultIfEmpty(0).Max();
