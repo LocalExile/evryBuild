@@ -30,7 +30,8 @@ static class CharacterImport
     internal sealed record NativeCharacter(string Name, CharacterClass Class, int Level, string League, string? Ascendancy,
         string? AscendancyFamily, List<ushort> Passives, List<ushort> AscendancyNodes, Dictionary<ushort, ushort> Masteries,
         Dictionary<ushort, string> Tattoos, Dictionary<ushort, ushort> TattooKeystones, List<ushort> ClusterPassives,
-        string? PantheonMajor, string? PantheonMinor, List<Placed> Items);
+        string? PantheonMajor, string? PantheonMinor, List<Placed> Items, byte? Descendancy = null,
+        List<ushort>? DescendancyNodes = null);
 
     public static object Execute(ExportCommand.Request request, string data, SqliteConnection connection, SaveLayout layout,
         List<ExportCommand.Destination> accounts, string? version)
@@ -75,7 +76,41 @@ static class CharacterImport
         }
 
         var hashes = new SortedSet<int>(character.Passives.Select(p => (int)p));
-        foreach (ushort node in character.AscendancyNodes) hashes.Add(node);
+        string className = character.Class.ToString();
+        bool normalFamily = string.IsNullOrEmpty(character.AscendancyFamily)
+            || character.AscendancyFamily.Equals("Normal", StringComparison.OrdinalIgnoreCase);
+        if (!normalFamily)
+            warnings.Add($"The character's {character.AscendancyFamily} ascendancy{(character.Ascendancy is { Length: > 0 } a ? $" ({a})" : "")} has no PoB 3.29 tree; imported as unascended {className}.");
+        else if (character.Ascendancy is { Length: > 0 } ascendancy && !ascendancy.Equals("None", StringComparison.OrdinalIgnoreCase))
+        {
+            var ascendancyNames = LoadAscendancyNames(data);
+            if (ascendancyNames.Count == 0)
+            {
+                className = ascendancy;
+                foreach (ushort node in character.AscendancyNodes) hashes.Add(node);
+            }
+            else if (ascendancyNames.TryGetValue(ascendancy, out string? display))
+            {
+                // PoB's ImportTab checks ascendancy display names ("Warden", not Ascendancy.Id "Raider").
+                className = display;
+                foreach (ushort node in character.AscendancyNodes) hashes.Add(node);
+            }
+            else
+                warnings.Add($"The character's ascendancy ({ascendancy}) is not on PoB's 3.29 tree; imported as unascended {className}.");
+        }
+        string? alternateAscendancy = null;
+        if (character.Descendancy is byte descRow and > 0)
+        {
+            var descendancies = LoadDescendancies(data);
+            var entry = descRow < descendancies.Count ? descendancies[descRow] : default;
+            if (descRow <= 3)
+                warnings.Add($"The character's Wildwood specialisation{(entry.Name is { Length: > 0 } n ? $" ({n})" : "")} has no PoB 3.29 tree and was left out.");
+            else if (entry.Id is { Length: > 0 } bloodlineId)
+            {
+                alternateAscendancy = bloodlineId;
+                foreach (ushort node in character.DescendancyNodes ?? []) hashes.Add(node);
+            }
+        }
         if (character.ClusterPassives.Count > 0)
         {
             var layout = ClusterLayout.Load(data);
@@ -102,11 +137,6 @@ static class CharacterImport
             overrides[node.ToString(CultureInfo.InvariantCulture)] = new JsonObject { ["name"] = name };
         }
 
-        string className = character.Ascendancy is { Length: > 0 } ascendancy && !ascendancy.Equals("None", StringComparison.OrdinalIgnoreCase)
-            ? ascendancy : character.Class.ToString();
-        if (character.AscendancyFamily is { Length: > 0 } family && !family.Equals("Normal", StringComparison.OrdinalIgnoreCase))
-            warnings.Add($"The character's {family} ascendancy family has no PoB 3.29 tree; its ascendancy was imported as {className}.");
-
         var passives = new JsonObject
         {
             ["hashes"] = new JsonArray([.. hashes.Select(h => (JsonNode)h)]),
@@ -116,6 +146,7 @@ static class CharacterImport
             ["hashes_ex"] = new JsonArray(),
             ["jewel_data"] = new JsonObject(),
         };
+        if (alternateAscendancy is not null) passives["alternate_ascendancy"] = alternateAscendancy;
         if (!string.IsNullOrEmpty(character.PantheonMajor)) passives["pantheon_major"] = character.PantheonMajor;
         if (!string.IsNullOrEmpty(character.PantheonMinor)) passives["pantheon_minor"] = character.PantheonMinor;
         var json = new JsonObject
@@ -372,7 +403,32 @@ static class CharacterImport
         return result;
     }
 
-    // ---- Reading the save ----
+    static Dictionary<string, string> LoadAscendancyNames(string data)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        using var doc = ClientData.TryReadTable(data, "Ascendancy");
+        if (doc is null) return map;
+        foreach (var row in doc.RootElement.EnumerateArray())
+        {
+            string id = row.TryGetProperty("Id", out var i) ? i.GetString() ?? "" : "";
+            string name = row.TryGetProperty("Name", out var n) ? n.GetString() ?? "" : "";
+            if (name.Length == 0) continue;
+            if (id.Length > 0) map.TryAdd(id, name);
+            map.TryAdd(name, name);
+        }
+        return map;
+    }
+
+    static List<(string Id, string Name)> LoadDescendancies(string data)
+    {
+        var list = new List<(string, string)>();
+        using var doc = ClientData.TryReadTable(data, "Descendancy");
+        if (doc is null) return list;
+        foreach (var row in doc.RootElement.EnumerateArray())
+            list.Add((row.TryGetProperty("Id", out var i) ? i.GetString() ?? "" : "",
+                row.TryGetProperty("Name", out var n) ? n.GetString() ?? "" : ""));
+        return list;
+    }
 
     internal static NativeCharacter Read(SqliteConnection connection, SaveLayout layout, string accountId, string name)
     {
@@ -411,8 +467,9 @@ static class CharacterImport
     static NativeCharacter ReadRelational(SqliteConnection connection, string name, CharacterClass characterClass, int level, string league)
     {
         long saveId;
-        List<ushort> passives, cluster;
+        List<ushort> passives, cluster, descendancyNodes;
         string? major, minor;
+        byte? descendancy;
         using (var c = connection.CreateCommand())
         {
             c.CommandText = "SELECT * FROM character_saves WHERE name = $n COLLATE NOCASE AND deleted_utc IS NULL ORDER BY id DESC LIMIT 1";
@@ -424,6 +481,8 @@ static class CharacterImport
             cluster = Ushorts(Column(r, "cluster_passives") as string);
             major = Column(r, "pantheon_major") as string;
             minor = Column(r, "pantheon_minor") as string;
+            descendancy = Column(r, "descendancy") is long d and >= 0 and <= byte.MaxValue ? (byte)d : null;
+            descendancyNodes = Ushorts(Column(r, "descendancy_nodes") as string);
         }
         var masteries = Pairs(connection, "SELECT node, effect FROM character_masteries WHERE save = $s", saveId)
             .ToDictionary(p => (ushort)p.Key, p => (ushort)(long)p.Value);
@@ -490,7 +549,7 @@ static class CharacterImport
         var items = rows.Values.Where(v => v.Role == "placed" && v.Parent is null)
             .Select(v => new Placed(v.Inventory, v.X, v.Y, v.Item)).ToList();
         return new(name, characterClass, level, league, ascendancy, family, passives, ascendancyNodes, masteries, tattoos,
-            keystones, cluster, major, minor, items);
+            keystones, cluster, major, minor, items, descendancy, descendancyNodes);
     }
 
     static NativeCharacter ReadLegacy(SqliteConnection connection, string name, CharacterClass characterClass, int level, string league)
@@ -524,9 +583,22 @@ static class CharacterImport
         if (Get(root, "TattooKeystones") is { ValueKind: JsonValueKind.Object } k)
             foreach (var p in k.EnumerateObject())
                 if (ushort.TryParse(p.Name, CultureInfo.InvariantCulture, out ushort node) && p.Value.TryGetUInt16(out ushort keystone)) keystones[node] = keystone;
-        return new(name, characterClass, level, league, null, null, UshortArray(Get(root, "Passives")), [], masteries, tattoos,
+        string? ascendancy = null, family = null;
+        var ascendancyNodes = new List<ushort>();
+        if (Get(root, "MainAscendancy") is { ValueKind: JsonValueKind.Object } mainAsc)
+        {
+            if (Get(mainAsc, "Selection") is { ValueKind: JsonValueKind.Object } sel)
+            {
+                ascendancy = Get(sel, "Id")?.GetString();
+                family = Get(sel, "Family")?.GetString();
+            }
+            ascendancyNodes = UshortArray(Get(mainAsc, "Nodes"));
+        }
+        byte? descendancy = Get(root, "Descendancy") is { ValueKind: JsonValueKind.Number } d && d.TryGetInt64(out long dv) && dv is >= 0 and <= byte.MaxValue
+            ? (byte)dv : null;
+        return new(name, characterClass, level, league, ascendancy, family, UshortArray(Get(root, "Passives")), ascendancyNodes, masteries, tattoos,
             keystones, UshortArray(Get(root, "ClusterPassives")), Get(root, "PantheonMajor")?.GetString(),
-            Get(root, "PantheonMinor")?.GetString(), items);
+            Get(root, "PantheonMinor")?.GetString(), items, descendancy, UshortArray(Get(root, "DescendancyNodes")));
     }
 
     static NativeItem LegacyItem(JsonElement item, ref long next)

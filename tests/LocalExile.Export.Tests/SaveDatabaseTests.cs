@@ -648,6 +648,80 @@ public sealed class SaveDatabaseTests : IDisposable
         Assert.False(jewels[1].TryGetProperty("clusterJewelSkill", out _));
     }
 
+    [Fact]
+    public void Import_maps_ascendancy_display_names_falls_back_for_alternate_families_and_imports_bloodlines_and_legacy_ascendancy()
+    {
+        File.WriteAllText(Path.Combine(_data, "tables", "Ascendancy.json"), JsonSerializer.Serialize(new[]
+        {
+            new { Id = "Raider", Name = "Warden", Character = 3 },
+            new { Id = "Elementalist", Name = "Elementalist", Character = 1 },
+        }));
+        File.WriteAllText(Path.Combine(_data, "tables", "Descendancy.json"), JsonSerializer.Serialize(new[]
+        {
+            new { Id = "None", Name = "" },
+            new { Id = "Warden", Name = "Warden of the Maji" },
+            new { Id = "Warlock", Name = "Warlock of the Mists" },
+            new { Id = "Primalist", Name = "Wildwood Primalist" },
+            new { Id = "Trialmaster", Name = "Chaos Bloodline" },
+            new { Id = "Oshabi", Name = "Oshabi Bloodline" },
+        }));
+        var (charsPath, _) = CreateSplitRelationalDb();
+        WithDb(charsPath, db =>
+        {
+            Exec(db, """
+                CREATE TABLE character_ascendancies(
+                    save INTEGER PRIMARY KEY, family TEXT, ascendancy TEXT, revision TEXT,
+                    selection_unknown TEXT, nodes TEXT, awards TEXT, unknown TEXT
+                ) STRICT;
+                """);
+            void Add(string name, int cls, string family, string asc, string ascNodes, int? desc = null, string? descNodes = null)
+            {
+                Exec(db, """
+                    INSERT INTO account_characters(id, account_id, name, class, level, league, area_id, created_utc, last_played_utc, last_town, portrait)
+                    VALUES($id, $acct, $n, $cls, 90, 'Standard', '1_1_town', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '1_1_town', 0)
+                    """, ("$id", Guid.NewGuid().ToString()), ("$acct", _accountId), ("$n", name), ("$cls", cls));
+                long save = (long)Scalar(db, "INSERT INTO character_saves(name, has_inventories, passives, descendancy, descendancy_nodes) VALUES($n, 1, '[10]', $d, $dn) RETURNING id",
+                    ("$n", name), ("$d", (object?)desc ?? DBNull.Value), ("$dn", (object?)descNodes ?? DBNull.Value))!;
+                Exec(db, "INSERT INTO character_ascendancies VALUES($s, $f, $a, 'rev', NULL, $an, NULL, NULL)",
+                    ("$s", save), ("$f", family), ("$a", asc), ("$an", ascNodes));
+            }
+            Add("WardenChar", 2, "Normal", "Raider", "[11]", 5, "[12]");
+            Add("PhreciaChar", 4, "Phrecia", "Gambler", "[11]");
+        });
+
+        var warden = RunRequest(new { operation = "import", database = charsPath, account = "alice", name = "WardenChar" }, out int code);
+        Assert.True(code == 0, warden.GetRawText());
+        Assert.Equal("Warden", warden.GetProperty("character").GetProperty("class").GetString());
+        Assert.Equal("Oshabi", warden.GetProperty("character").GetProperty("passives").GetProperty("alternate_ascendancy").GetString());
+        Assert.Equal([10, 11, 12], warden.GetProperty("character").GetProperty("passives").GetProperty("hashes").EnumerateArray().Select(h => h.GetInt32()));
+
+        var phrecia = RunRequest(new { operation = "import", database = charsPath, account = "alice", name = "PhreciaChar" }, out code);
+        Assert.True(code == 0, phrecia.GetRawText());
+        Assert.Equal("Duelist", phrecia.GetProperty("character").GetProperty("class").GetString());
+        Assert.Equal([10], phrecia.GetProperty("character").GetProperty("passives").GetProperty("hashes").EnumerateArray().Select(h => h.GetInt32()));
+        Assert.Contains(phrecia.GetProperty("warnings").EnumerateArray().Select(w => w.GetString()!), w => w.Contains("Phrecia"));
+
+        string legacyDb = CreateLegacyDb();
+        WithDb(legacyDb, db =>
+        {
+            Exec(db, "INSERT INTO account_characters VALUES($id, $acct, 'LegacyAsc', '2026-01-01', '{\"Class\":3,\"Level\":90,\"League\":\"Standard\"}')",
+                ("$id", Guid.NewGuid().ToString()), ("$acct", _accountId));
+            Exec(db, "INSERT INTO characters VALUES('LegacyAsc', $save)", ("$save", JsonSerializer.Serialize(new
+            {
+                Inventories = new Dictionary<string, object>(),
+                Passives = new[] { 10 },
+                MainAscendancy = new { Selection = new { Family = "Normal", Id = "Elementalist", Revision = "3.29.3b" }, Nodes = new[] { 11 } },
+                Descendancy = 5,
+                DescendancyNodes = new[] { 12 },
+            })));
+        });
+        var legacy = RunRequest(new { operation = "import", database = legacyDb, account = "alice", name = "LegacyAsc" }, out code);
+        Assert.True(code == 0, legacy.GetRawText());
+        Assert.Equal("Elementalist", legacy.GetProperty("character").GetProperty("class").GetString());
+        Assert.Equal("Oshabi", legacy.GetProperty("character").GetProperty("passives").GetProperty("alternate_ascendancy").GetString());
+        Assert.Equal([10, 11, 12], legacy.GetProperty("character").GetProperty("passives").GetProperty("hashes").EnumerateArray().Select(h => h.GetInt32()));
+    }
+
     // ---------------------------------------------------------------- Item Preview, Copy Command & Item Send Tests
 
     [Fact]
