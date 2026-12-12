@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 - 2026-12-11
+
+- Add **Import from LocalExile** on **Import/Export Build**: inspect a local `characters.db` (or legacy `saves.db`) read-only and import an existing LocalExile character into Path of Building—preserving class/ascendancy (including Warden), 3.29 Bloodlines, level, Pantheon, passives, masteries, tattoos, non-unique and unique Cluster Jewel subgraphs, equipment (both weapon sets, flasks, Ring 3, Ward/armour base defence rolls, jewellery catalysts, fractured mods, anoints), tree/abyss jewels, and socketed gems including transfigured/awakened/Vaal variants (#12).
+- Improve `ModText.Render` modifier text reconstruction for negative-direction modifiers (such as Mana Reservation Efficiency), proportional 150% Spell Suppression modifiers, and multi-line flask immunity modifiers (#12).
+
 ## 1.2.0 - 2026-11-28
 
 - Support LocalExile 3.29.3c and 3.29.3d game data: accept `3.29.3b`, `3.29.3c`, and `3.29.3d` passive graphs, read client tables, `item_types`, and passive graphs directly from `data/client.db` (with automatic fallback to legacy `data/tables/*.json`, `item-types.json`, and `passive-skill-graphs.json`), load enabled tattoos from sibling `world.db` (`tattoo_effects`), and detect release server versions in `app/GameServer.Gateway.dll` (#11).
