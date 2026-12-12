@@ -313,6 +313,75 @@ class IntegrationTests(unittest.TestCase):
             assert(#workers==2 and not c.send.enabled() and c.results.buf:find('Check Again',1,true))
         ''')
 
+    def test_build_tab_offers_import_from_localexile(self):
+        self.lua.run('''
+            M.Attach(tab)
+            assert(tab.controls.localExileImport.buf=='Import from LocalExile')
+            tab.controls.localExileImport.onClick()
+            assert(main.popup and main.popup.title:find('Import from LocalExile',1,true) and main.popup.controls.character)
+        ''')
+
+    def test_import_dialog_lists_characters_and_applies_the_chosen_one(self):
+        self.lua.run('''
+            json=require('dkjson')
+            M.SavePreferences(userPath..'LocalExile.json', {database='C:/server/data/characters.db',dataFolder='C:/server/data',account='Alice',league='Standard'})
+            calls={}
+            tab.build.spec={tree={tattoo={nodes={['Loyalty Tattoo of Ikiaho']=true}}}}
+            function tab:ImportItemsAndSkills(character, clearItems, clearSkills, ignoreSwap)
+                calls.items={name=character.name, clearItems=clearItems, clearSkills=clearSkills, ignoreSwap=ignoreSwap}
+            end
+            function tab:ImportPassiveTreeAndJewels(character, clearJewels)
+                calls.tree={overrides=character.passives.skill_overrides, clearJewels=clearJewels}
+            end
+            M.OpenImport(tab); local c=main.popup.controls
+            local inspect=json.decode(workers[1].args[3])
+            assert(inspect.operation=='inspect' and inspect.account=='Alice', 'a saved database is inspected at once')
+            assert(not c.import.enabled())
+            launch.subScripts[1].callback('{"ok":true,"accounts":["Alice"],"characters":[{"name":"Witch","level":90,"league":"Standard"},{"name":"Duelist","level":12,"league":"Keepers"}]}')
+            assert(#c.character.list==2 and c.character.list[2]=='Duelist (level 12, Keepers)')
+            c.character.selIndex=2
+            c.tree.state=true; c.items.state=true; c.clearJewels.state=true; c.clearItems.state=false; c.clearSkills.state=true; c.ignoreSwap.state=true
+            assert(c.import.enabled()); c.import.onClick()
+            local payload=json.decode(workers[2].args[3])
+            assert(payload.operation=='import' and payload.name=='Duelist' and payload.account=='Alice')
+            assert(not c.import.enabled(), 'one import at a time')
+            launch.subScripts[2].callback(json.encode({ok=true,
+                character={name='Duelist',class='Slayer',level=12,equipment={},jewels={},
+                    passives={hashes={1},skill_overrides={['100']={name='Loyalty Tattoo of Ikiaho'},['200']={name='Tattoo PoB Lacks'}}}},
+                summary={name='Duelist',class='Slayer',level=12,league='Keepers',items=0,gems=0,jewels=0,passives=1},
+                warnings={'One mod had no text.'},warningCount=1}))
+            assert(calls.items.name=='Duelist' and calls.items.clearItems==false and calls.items.clearSkills==true and calls.items.ignoreSwap==true)
+            assert(calls.tree.clearJewels==true and calls.tree.overrides['100'] and not calls.tree.overrides['200'])
+            local text=c.results.buf
+            assert(text:find('Imported Duelist: Slayer level 12',1,true), text)
+            assert(text:find('Tattoo PoB Lacks',1,true) and text:find('One mod had no text.',1,true), text)
+            local itemsOnly=M.ApplyImport(tab,{name='Duelist',passives={skill_overrides={['200']={name='Tattoo PoB Lacks'}}}},{tree=false,items=true})
+            assert(#itemsOnly==0, 'items-only import should not report skipped tattoos')
+        ''')
+
+    def test_import_needs_a_character_and_something_ticked(self):
+        self.lua.run('''
+            M.OpenImport(tab); local c=main.popup.controls
+            assert(#workers==0, 'nothing is inspected without a database')
+            c.import.onClick(); assert(#workers==0 and c.results.buf:find('choose a character',1,true))
+            c.database:SetText('C:/server/data/characters.db'); c.account:SetText('Alice'); c.inspect.onClick()
+            launch.subScripts[1].callback('{"ok":true,"accounts":["Alice"],"characters":[{"name":"Witch","level":90,"league":"Standard"}]}')
+            c.tree.state=false; c.items.state=false; c.import.onClick()
+            assert(#workers==1 and c.results.buf:find('Tick the passive tree',1,true))
+        ''')
+
+    def test_import_reports_a_character_pob_cannot_take(self):
+        self.lua.run('''
+            function tab:ImportItemsAndSkills() error('bad item') end
+            M.OpenImport(tab); local c=main.popup.controls
+            c.database:SetText('C:/server/data/characters.db'); c.account:SetText('Alice'); c.inspect.onClick()
+            launch.subScripts[1].callback('{"ok":true,"accounts":["Alice"],"characters":[{"name":"Witch","level":90,"league":"Standard"}]}')
+            c.tree.state=false; c.items.state=true; c.import.onClick()
+            launch.subScripts[2].callback('{"ok":true,"character":{"name":"Witch","passives":{}}}')
+            assert(c.results.buf:find('PoB could not import it',1,true) and c.results.buf:find('bad item',1,true))
+            assert(c.import.enabled(), 'the dialog stays usable')
+        ''')
+
     def test_item_dialog_needs_a_displayed_item(self):
         self.lua.run('main.popup=nil; assert(M.OpenItem({})==nil and main.popup==nil and #workers==0)')
 

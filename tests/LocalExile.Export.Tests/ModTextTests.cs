@@ -45,6 +45,9 @@ public sealed class ModTextTests : IDisposable
             Row(5, "UniqueLife", 3, 1, (5, 40, 50)),
             Row(6, "PrefixLife", 1, 1, (5, 40, 50)),
             Row(7, "CrossLife", 1, 1, (5, 1, 1)),
+            Row(8, "ManaReservation", 2, 1, (4, -5, -3)),
+            Row(9, "SpellSuppression150", 2, 1, (5, 9, 10)),
+            Row(10, "FlaskImmunity", 2, 2, (5, 6, 8)),
         }));
         mods = new ModCatalog(folder);
     }
@@ -61,6 +64,9 @@ public sealed class ModTextTests : IDisposable
         ["UniqueLife"] = ["+(40-50) to Life"],
         ["PrefixLife"] = ["+(40-50) to Life"],
         ["CrossLife"] = ["Grants Level 1 Ward"],
+        ["ManaReservation"] = ["(6-10)% increased Mana Reservation Efficiency of Skills"],
+        ["SpellSuppression150"] = ["+(13-15)% chance to Suppress Spell Damage"],
+        ["FlaskImmunity"] = ["Grants Immunity to Bleeding for (6-8) seconds if used while Bleeding", "Grants Immunity to Corrupted Blood for (6-8) seconds if used while affected by Corrupted Blood"],
     });
 
     IReadOnlyList<ModText.Found> Resolve(ItemCatalog.BaseType type, Item item, params string[] lines) =>
@@ -129,6 +135,81 @@ public sealed class ModTextTests : IDisposable
     {
         var text = new ModText(new Dictionary<string, string[]> { ["NotInMods"] = ["+(1-2) to Life"] });
         Assert.Empty(text.Resolve([new(ModSection.Explicit, "+1 to Life")], Ring, Rare, mods));
+    }
+
+    IReadOnlyList<string>? Render(string id, params int[] values) => Text.Render(mods.ById(id)!, values);
+
+    [Fact]
+    public void Rendering_writes_each_rolled_value_into_its_line()
+    {
+        Assert.Equal(["+320 to Armour", "+65 to maximum Energy Shield"], Render("LocalHybrid", 320, 65));
+    }
+
+    [Fact]
+    public void Rendering_converts_a_stat_to_the_units_the_line_shows()
+    {
+        Assert.Equal(["0.3% of Damage Leeched as Life"], Render("Leech", 30));
+    }
+
+    [Fact]
+    public void Rendering_a_negative_stat_uses_the_reduced_wording()
+    {
+        Assert.Equal(["15% reduced Recovery"], Render("SlowRecovery", -15));
+    }
+
+    [Fact]
+    public void Rendering_keeps_a_value_outside_the_roll_range()
+    {
+        Assert.Equal(["+397 to Armour"], Render("LocalArmour", 397));
+    }
+
+    [Fact]
+    public void Rendering_keeps_the_saved_value_when_pobs_roll_bounds_differ_from_this_clients()
+    {
+        var text = new ModText(new Dictionary<string, string[]> { ["LocalArmour"] = ["+(100-150) to Armour"], ["Leech"] = ["(0.25-0.5)% of Damage Leeched as Life"] });
+        Assert.Equal(["+180 to Armour"], text.Render(mods.ById("LocalArmour")!, [180]));
+        Assert.Equal(["0.38% of Damage Leeched as Life"], text.Render(mods.ById("Leech")!, [30]));
+    }
+
+    [Fact]
+    public void Rendering_a_line_without_numbers_keeps_its_text()
+    {
+        Assert.Equal(["Grants Level 1 Ward"], Render("CrossLife", 1));
+    }
+
+    [Fact]
+    public void Rendering_drops_a_line_whose_values_are_all_zero()
+    {
+        Assert.Equal(["+65 to maximum Energy Shield"], Render("LocalHybrid", 0, 65));
+    }
+
+    [Fact]
+    public void Rendering_a_modifier_without_text_gives_nothing()
+    {
+        var text = new ModText(new Dictionary<string, string[]>());
+        Assert.Null(text.Render(mods.ById("LocalArmour")!, [150]));
+    }
+
+    [Fact]
+    public void Rendered_lines_resolve_back_to_the_same_modifier_and_values()
+    {
+        var lines = Render("LocalHybrid", 333, 61)!;
+        var found = Assert.Single(Resolve(Armour, Rare, [.. lines]));
+        Assert.Equal("LocalHybrid", Id(found));
+        Assert.Equal([333, 61], found.Mod.Values);
+    }
+
+    [Fact]
+    public void Rendering_scales_negative_and_truncated_unit_stats_and_fills_repeated_tokens()
+    {
+        Assert.Equal(["10% increased Mana Reservation Efficiency of Skills"], Render("ManaReservation", -5));
+        Assert.Equal(["6% increased Mana Reservation Efficiency of Skills"], Render("ManaReservation", -3));
+        Assert.Equal(["+15% chance to Suppress Spell Damage"], Render("SpellSuppression150", 10));
+        Assert.Equal(["+13% chance to Suppress Spell Damage"], Render("SpellSuppression150", 9));
+        Assert.Equal([
+            "Grants Immunity to Bleeding for 7 seconds if used while Bleeding",
+            "Grants Immunity to Corrupted Blood for 7 seconds if used while affected by Corrupted Blood",
+        ], Render("FlaskImmunity", 7));
     }
 
     [Fact]

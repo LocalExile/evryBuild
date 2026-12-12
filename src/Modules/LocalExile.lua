@@ -3,6 +3,9 @@ local json = require("dkjson")
 local M = { }
 local attachedTab = ...
 local BUTTON = "Export to LocalExile"
+local IMPORT_BUTTON = "Import from LocalExile"
+-- A whole character (every item's modifier lines, tree jewels and gems) is larger than an export summary.
+M.MaxReply = 4*1024*1024
 local function trim(value) return tostring(value or ""):gsub("^%s+", ""):gsub("%s+$", "") end
 function M.ReadPreferences(path)
 	local defaults = { database = "", dataFolder = "", account = "", league = "Standard" }
@@ -72,7 +75,7 @@ function M.Request(payload, callback)
     if not id then callback(nil, "Could not start the local export worker."); return end
     launch.subScripts[id] = { type = "DOWNLOAD", callback = function(text, err)
         if err then callback(nil, err); return end
-        if type(text) ~= "string" or #text > 128*1024 then callback(nil, "Invalid exporter result."); return end
+        if type(text) ~= "string" or #text > M.MaxReply then callback(nil, "Invalid exporter result."); return end
         local reply, _, decodeError = json.decode(text)
         if decodeError or type(reply) ~= "table" or type(reply.ok) ~= "boolean" then callback(nil, "The bundled exporter did not return valid JSON."); return end
         if not reply.ok then callback(nil, reply.error or "Export failed."); return end
@@ -295,11 +298,136 @@ function M.Open(tab)
     controls.create.enabled=function() return not busy and previewKey~=nil end
     return main:OpenPopup(670,570,"evryBuild - Export to LocalExile",controls,"databaseBrowse","database","close")
 end
+-- Character import: the exporter reads the save read-only and answers with the character JSON PoB imports from the
+-- official site, so ImportTab's own importers place the items, gems, jewels and passives.
+function M.DescribeImport(reply, skippedTattoos)
+    local s=reply.summary or {}
+    local lines={string.format("Imported %s: %s level %s (%s)",display(s.name),display(s.class),display(s.level),display(s.league)),
+        string.format("%s items, %s gems, %s tree jewels, %s passives",display(s.items),display(s.gems),display(s.jewels),display(s.passives))}
+    for _,name in ipairs(skippedTattoos or {}) do lines[#lines+1]="- PoB does not know the tattoo "..display(name).."; that passive keeps its own stats." end
+    for _,warning in ipairs(reply.warnings or {}) do lines[#lines+1]="- "..display(warning) end
+    if (reply.warningCount or 0)>#(reply.warnings or {}) then lines[#lines+1]="More warnings were shortened." end
+    lines[#lines+1]="Close this window to see the build. Check the Configuration tab for buffs, charges and enemy settings."
+    return table.concat(lines,"\n")
+end
+function M.ApplyImport(tab, character, options)
+    local skipped={}
+    local overrides=character.passives and character.passives.skill_overrides
+    if options.tree and overrides then
+        local spec=tab.build.spec
+        local known=spec and spec.tree and spec.tree.tattoo and spec.tree.tattoo.nodes or {}
+        for node,override in pairs(overrides) do
+            if type(override)~="table" or not known[override.name] then
+                skipped[#skipped+1]=type(override)=="table" and override.name or tostring(node); overrides[node]=nil
+            end
+        end
+    end
+    if options.items then tab:ImportItemsAndSkills(character,options.clearItems,options.clearSkills,options.ignoreSwap) end
+    if options.tree then tab:ImportPassiveTreeAndJewels(character,options.clearJewels) end
+    return skipped
+end
+function M.OpenImport(tab)
+    local path=main.userPath.."LocalExile.json"
+    local preferences,warning=M.ReadPreferences(path)
+    local controls={}; local busy=false; local closed=false; local characters={}
+    local function field(name,label,y,value,width)
+        controls[name.."Label"]=new("LabelControl"):LabelControl({"TOPLEFT",nil,"TOPLEFT"},{20,y+3,0,16},label)
+        controls[name]=new("EditControl"):EditControl({"TOPLEFT",nil,"TOPLEFT"},{160,y,width or 490,22},value,nil,"%c",32768)
+        controls[name].enabled=function() return not busy end
+    end
+    field("database","Save database",42,preferences.database,395)
+    field("dataFolder","Game data folder",76,preferences.dataFolder,395)
+    field("account","Account",110,preferences.account)
+    controls.characterLabel=new("LabelControl"):LabelControl({"TOPLEFT",nil,"TOPLEFT"},{20,147,0,16},"Character")
+    controls.character=new("DropDownControl"):DropDownControl({"TOPLEFT",nil,"TOPLEFT"},{160,144,490,22},{})
+    controls.character.enabled=function() return not busy and #characters>0 end
+    local function check(name,label,x,y,state,tooltip)
+        controls[name]=new("CheckBoxControl"):CheckBoxControl({"TOPLEFT",nil,"TOPLEFT"},{x,y,18},label,nil,tooltip,state)
+        controls[name].enabled=function() return not busy end
+    end
+    check("tree","Passive tree and jewels",180,180,true)
+    check("items","Items and skills",400,180,true)
+    check("clearJewels","Delete jewels",180,206,true,"Remove this build's tree jewels before importing the character's.")
+    check("clearItems","Delete equipment",400,206,true,"Remove this build's equipped items before importing the character's.")
+    check("clearSkills","Delete skills",180,232,true,"Remove this build's socket groups before importing the character's gems.")
+    check("ignoreSwap","Ignore weapon swap",400,232,false,"Leave the second weapon set out.")
+    controls.results=new("EditControl"):EditControl({"TOPLEFT",nil,"TOPLEFT"},{20,262,630,243},warning or "Choose characters.db (or legacy saves.db). The character is read only; nothing in the save changes.",nil,"%z",32768,nil,16)
+    local function result(text) controls.results:SetText(text) end
+    local function selected()
+        local index=controls.character.selIndex
+        return characters[index] and characters[index].name
+    end
+    local function inspect()
+        if busy then return end
+        busy=true
+        M.Request({operation="inspect",database=trim(controls.database.buf),dataFolder=trim(controls.dataFolder.buf),account=trim(controls.account.buf)},function(reply,err)
+            busy=false; if closed then return end
+            if err then result(err); return end
+            if reply.dataFolder then controls.dataFolder:SetText(reply.dataFolder) end
+            local accounts=reply.accounts or {}
+            local wanted=trim(controls.account.buf):lower(); local matched
+            for _,account in ipairs(accounts) do if account:lower()==wanted then matched=account; break end end
+            -- A database can belong to several people. Never silently choose its first account.
+            controls.account:SetText(matched or (#accounts==1 and accounts[1]) or "")
+            characters={}
+            local labels={}
+            if trim(controls.account.buf)~="" then
+                for _,character in ipairs(reply.characters or {}) do
+                    characters[#characters+1]=character
+                    labels[#labels+1]=string.format("%s (level %s, %s)",display(character.name),display(character.level),display(character.league))
+                end
+            end
+            if controls.character.SetList then controls.character:SetList(labels) else controls.character.list=labels end
+            controls.character.selIndex=1
+            if trim(controls.account.buf)=="" then result("Accounts: "..table.concat(accounts,", ").."\nEnter the account that owns the character, then Inspect DB.")
+            elseif #characters==0 then result("This account has no characters yet.")
+            else result("Choose the character, then Import.\nImporting replaces what is ticked above in this build.") end
+        end)
+    end
+    local function browse(kind)
+        if busy then return end
+        local chosen=pickFile(kind,result)
+        if chosen then
+            if kind=="data" then controls.dataFolder:SetText(chosen:match("^(.*)[/\\]"))
+            else controls.database:SetText(chosen); controls.dataFolder:SetText("") end
+            inspect()
+        end
+    end
+    local function import()
+        if busy then return end
+        local name=selected()
+        if not name then result("Inspect the database and choose a character first."); return end
+        local options={tree=controls.tree.state,items=controls.items.state,clearJewels=controls.clearJewels.state,
+            clearItems=controls.clearItems.state,clearSkills=controls.clearSkills.state,ignoreSwap=controls.ignoreSwap.state}
+        if not options.tree and not options.items then result("Tick the passive tree, the items, or both."); return end
+        M.SavePreferences(path,{database=trim(controls.database.buf),dataFolder=trim(controls.dataFolder.buf),account=trim(controls.account.buf),league=preferences.league})
+        busy=true; result("Reading "..display(name).."...")
+        M.Request({operation="import",database=trim(controls.database.buf),dataFolder=trim(controls.dataFolder.buf),account=trim(controls.account.buf),name=name},function(reply,err)
+            busy=false; if closed then return end
+            if err then result(err); return end
+            if type(reply.character)~="table" then result("The exporter did not return a character."); return end
+            local ok,skipped=pcall(M.ApplyImport,tab,reply.character,options)
+            if not ok then result("The character was read but PoB could not import it: "..display(skipped)); return end
+            result(M.DescribeImport(reply,skipped))
+        end)
+    end
+    controls.databaseBrowse=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{565,42,85,22},"Browse...",function() browse("database") end)
+    controls.dataBrowse=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{565,76,85,22},"Browse...",function() browse("data") end)
+    controls.inspect=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{20,525,105,26},"Inspect DB",inspect)
+    controls.import=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{140,525,130,26},"Import",import)
+    controls.close=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{540,525,110,26},"Close",function() if not busy then closed=true; main:ClosePopup() end end)
+    for _,name in ipairs({"inspect","close","databaseBrowse","dataBrowse"}) do controls[name].enabled=function() return not busy end end
+    controls.import.enabled=function() return not busy and selected()~=nil end
+    local popup=main:OpenPopup(670,570,"evryBuild - Import from LocalExile",controls,"import","database","close")
+    if trim(controls.database.buf)~="" then inspect() end
+    return popup
+end
 function M.Attach(tab)
     if tab.controls.localExileSend then return end
-    tab.controls.sectionBuild.height=222
+    tab.controls.sectionBuild.height=250
     tab.controls.localExileSend=new("ButtonControl"):ButtonControl({"TOPLEFT",tab.controls.importCodeMode,"BOTTOMLEFT"},{0,12,190,24},BUTTON,function() M.Open(tab) end)
-    tab.controls.localExileNote=new("LabelControl"):LabelControl({"LEFT",tab.controls.localExileSend,"RIGHT"},{12,0,0,14},"Export to a local characters.db or saves.db; no API required.")
+    tab.controls.localExileImport=new("ButtonControl"):ButtonControl({"LEFT",tab.controls.localExileSend,"RIGHT"},{8,0,200,24},IMPORT_BUTTON,function() M.OpenImport(tab) end)
+    tab.controls.localExileNote=new("LabelControl"):LabelControl({"TOPLEFT",tab.controls.localExileSend,"BOTTOMLEFT"},{0,6,0,14},"Export to, or import a character from, a local characters.db or saves.db; no API required.")
 end
 if type(attachedTab)=="table" and attachedTab.controls then M.Attach(attachedTab) end
 return M

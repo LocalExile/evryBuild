@@ -609,6 +609,10 @@ function ImportTabClass:ImportItem(itemData, slotName, ignoreWeaponSwap, itemSet
 			-- Hack for Two-Toned Boots
 			item.baseName = "Two-Toned Boots (Armour/Energy Shield)"
 		end
+		-- evryBuild's LocalExile import names PoB's exact base (one Two-Toned Boots per defence pair).
+		if itemData.baseType and self.build.data.itemBases[itemData.baseType] then
+			item.baseName = itemData.baseType
+		end
 		item.base = self.build.data.itemBases[item.baseName]
 		if item.base then
 			item.type = item.base.type
@@ -630,7 +634,13 @@ function ImportTabClass:ImportItem(itemData, slotName, ignoreWeaponSwap, itemSet
 			itemData.implicitMods = { }
 			itemData.explicitMods = { }
 		end
-		for baseName, baseData in pairs(self.build.data.itemBases) do
+		local exactBase = itemData.baseType and self.build.data.itemBases[itemData.baseType]
+		if exactBase and item.name == itemData.typeLine then
+			-- A magic or normal item from LocalExile has no affix names: its typeLine is the base itself.
+			item.baseName = itemData.baseType
+			item.type = exactBase.type
+		end
+		for baseName, baseData in pairs(item.baseName and { } or self.build.data.itemBases) do
 			local s, e = item.name:find(baseName, 1, true)
 			if s then
 				item.baseName = baseName
@@ -725,6 +735,16 @@ function ImportTabClass:ImportItem(itemData, slotName, ignoreWeaponSwap, itemSet
 			end
 		end
 	end
+	if itemData.defenceBasePercentile and item.base.armour then
+		-- evryBuild's LocalExile import: the save's defence roll, as PoB's base percentile for each defence the base has.
+		item.armourData = item.armourData or { }
+		for _, defence in ipairs({ "Armour", "Evasion", "EnergyShield", "Ward" }) do
+			if (item.base.armour[defence .. "BaseMax"] or 0) > 0 then
+				item.armourData[defence] = item.armourData[defence] or 1
+				item.armourData[defence .. "BasePercentile"] = itemData.defenceBasePercentile
+			end
+		end
+	end
 	item.split = itemData.split
 	item.mirrored = itemData.duplicated or itemData.mirrored
 	item.corrupted = itemData.corrupted
@@ -769,6 +789,14 @@ function ImportTabClass:ImportItem(itemData, slotName, ignoreWeaponSwap, itemSet
 				local modList, extra = modLib.parseMod(line)
 				t_insert(item.enchantModLines, { line = line, extra = extra, mods = modList or { }, crafted = true })
 			end
+		end
+	end
+	if itemData.clusterJewelSkill and self.build.data.clusterJewels then
+		-- evryBuild's LocalExile import names the cluster jewel small-passive theme by PassiveSkills Id.
+		local cluster = self.build.data.clusterJewels.jewels[item.baseName]
+		local skill = cluster and cluster.skills[itemData.clusterJewelSkill]
+		if skill and skill.enchant then
+			t_insert(item.enchantModLines, { line = table.concat(skill.enchant, "\n"), crafted = true })
 		end
 	end
 	if itemData.scourgeMods then
