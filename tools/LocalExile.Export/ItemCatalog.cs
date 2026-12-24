@@ -8,6 +8,24 @@ sealed class ItemCatalog
     public ModCatalog Mods { get; }
     /// <summary>The game's own, whose ranges PoB's texts have.</summary>
     public ModCatalog GameMods { get; }
+
+    /// <summary>With the server's values for what no number of the text says, such as the radius of a jewel. Rolled: the server
+    /// rolls one of them, and the highest is used.</summary>
+    internal ModText.Found WithServerValues(ModText.Found found, out bool rolled)
+    {
+        rolled = false;
+        if (Modded is null || GameMods.ByHash(found.Mod.Hash) is not { } game || Mods.ById(game.Id) is not { } own || own.Stats.Count != game.Stats.Count) return found;
+        int[] values = [.. found.Mod.Values];
+        bool changed = false;
+        foreach (int i in found.Untold)
+        {
+            var (now, was) = (own.Stats[i], game.Stats[i]);
+            if ((now.Min, now.Max) == (was.Min, was.Max)) continue;
+            (values[i], changed) = (now.Max, true);
+            rolled |= now.Min != now.Max;
+        }
+        return changed ? found with { Mod = new(found.Mod.Section, found.Mod.Hash, values), Lost = false } : found;
+    }
     /// <summary>What the server's mods changed, which the rows here have then. Null: the game's own rows.</summary>
     public ModdedMods? Modded { get; }
     public ItemCatalog(string folder, ModdedMods? modded = null)

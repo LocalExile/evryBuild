@@ -42,8 +42,9 @@ static class ItemSend
         var account = accounts.SingleOrDefault(a => a.Name.Equals(request.Account, StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException("The selected account does not exist in this database.");
         var catalog = new ItemCatalog(data, ModdedMods.Load(data)); var warnings = new List<string>(catalog.Modded!.Unread);
-        var (type, parsed) = Parse(request.Item, catalog, data, warnings);
-        var item = Definition(connection, Title(request.Item), type, parsed, database, data, modded: catalog.Modded) is { } unique
+        UniqueDefinition? Known(string title, ItemCatalog.BaseType on, Item of) => Definition(connection, title, on, of, database, data, modded: catalog.Modded);
+        var (type, parsed) = Parse(request.Item, catalog, data, warnings, Known);
+        var item = Known(Title(request.Item), type, parsed) is { } unique
             ? Completed(parsed, type, unique, catalog.Mods, warnings) : parsed;
         string label = Label(request.Item, type, item);
         var notes = new List<string>();
@@ -84,10 +85,11 @@ static class ItemSend
             next = "Log in to the character and press I. The item is in its main inventory." };
     }
 
-    static (ItemCatalog.BaseType Type, Item Item) Parse(string text, ItemCatalog catalog, string data, List<string> warnings)
+    static (ItemCatalog.BaseType Type, Item Item) Parse(string text, ItemCatalog catalog, string data, List<string> warnings,
+        Func<string, ItemCatalog.BaseType, Item, UniqueDefinition?> unique)
     {
         if (catalog.Error is { } unavailable) throw new ArgumentException(unavailable);
-        try { return PathOfBuildingItems.ParseItem(new PathOfBuildingItem(1, text, null), catalog, data, warnings); }
+        try { return PathOfBuildingItems.ParseItem(new PathOfBuildingItem(1, text, null), catalog, data, warnings, unique: unique); }
         catch (PathOfBuildingUnsupportedException e) { throw new ArgumentException($"This item cannot be sent: {e.Message}."); }
     }
 

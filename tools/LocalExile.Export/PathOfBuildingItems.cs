@@ -30,8 +30,10 @@ static class PathOfBuildingItems
 
     /// <param name="finish">Completes a parsed item from outside the build, such as the server's unique catalogue. It gets
     /// that item's own warnings, to replace any it makes obsolete.</param>
+    /// <param name="unique">What the server's catalogue has for a unique: its lines are read as its own modifiers first.</param>
     public static Result Materialize(PathOfBuildingBuild build, ItemCatalog catalog, string folder = "data",
-        Func<PathOfBuildingItem, ItemCatalog.BaseType, Item, List<string>, Item>? finish = null)
+        Func<PathOfBuildingItem, ItemCatalog.BaseType, Item, List<string>, Item>? finish = null,
+        Func<string, ItemCatalog.BaseType, Item, ItemSend.UniqueDefinition?>? unique = null)
     {
         if (catalog.Error is { } unavailable) throw new ArgumentException(unavailable);
         var errors = new List<string>();
@@ -50,7 +52,7 @@ static class PathOfBuildingItems
                 { row = PlayerInventories.Flask; x = (byte)(flask.Groups[1].Value[0] - '1'); }
                 else throw new PathOfBuildingUnsupportedException("this equipment slot is not implemented by the server");
                 var own = new List<string>();
-                var (type, item) = ParseItem(definition, catalog, folder, own, build.Tree.Version == "3_29_modded");
+                var (type, item) = ParseItem(definition, catalog, folder, own, build.Tree.Version == "3_29_modded", unique);
                 if (finish is not null) item = finish(definition, type, item, own);
                 warnings.AddRange(own);
                 if (!PlayerInventories.Accepts(row, type.Class))
@@ -202,7 +204,8 @@ static class PathOfBuildingItems
     }
 
     internal static (ItemCatalog.BaseType Type, Item Item) ParseItem(PathOfBuildingItem definition,
-        ItemCatalog catalog, string folder, List<string> warnings, bool modded = false)
+        ItemCatalog catalog, string folder, List<string> warnings, bool modded = false,
+        Func<string, ItemCatalog.BaseType, Item, ItemSend.UniqueDefinition?>? unique = null)
     {
         if (definition.HasAlternateVariants) throw new PathOfBuildingUnsupportedException("alternate item variants are not implemented");
         var lines = definition.Text.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -400,11 +403,16 @@ static class PathOfBuildingItems
             // Translated lines are offered too: one of them can be a line of a hybrid whose other lines are unresolved.
             var texts = unresolved.Select(u => u.Line).Concat(translated.Select(t => t.Line))
                 .Select(l => new ModText.Line(l.Section, l.Text)).ToArray();
-            var found = ModText.Embedded.Resolve(texts, type, item, catalog.GameMods, catalog.Modded,
-                item.Rarity == ItemRarity.Unique ? catalog.Modded?.Changed(title!, type)?.Tops.Keys.Select(k => k.Mod).ToHashSet(StringComparer.OrdinalIgnoreCase) : null)
+            var known = item.Rarity == ItemRarity.Unique ? unique?.Invoke(title!, type, item) : null;
+            var ownMods = item.Rarity != ItemRarity.Unique ? null : (known?.Mods ?? []).Concat(known?.Implicits ?? [])
+                .Concat(catalog.Modded?.Changed(title!, type)?.Tops.Keys.Select(k => k.Mod) ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var found = ModText.Embedded.Resolve(texts, type, item, catalog.GameMods, catalog.Modded, ownMods)
                 .Where(f => f.Lines.Any(i => i < unresolved.Count)).ToArray();
-            foreach (var match in found)
+            for (int f = 0; f < found.Length; f++)
             {
+                var match = found[f] = catalog.WithServerValues(found[f], out bool rolled);
+                if (rolled)
+                    warnings.Add($"{type.Name}: '{string.Join(", ", match.Lines.Select(i => texts[i].Text))}' uses the top of a roll its text doesn't have.");
                 mods.Add((match.Mod, match.Lines.Any(i => i < unresolved.Count ? unresolved[i].Line.Fractured : translated[i - unresolved.Count].Line.Fractured)));
                 if (match.Lost)
                     warnings.Add($"{type.Name}: the game's own value is used for '{string.Join(", ", match.Lines.Select(i => texts[i].Text))}'.");

@@ -14,8 +14,9 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
     internal sealed record Line(ModSection Section, string Text);
 
     /// <summary>A modifier for these indices of the given lines. OutsideRoll: a value beyond the native roll, which
-    /// catalysts and magnitude modifiers can cause; the value is kept. Lost: a number that says nothing about the stats.</summary>
-    internal sealed record Found(ItemMod Mod, IReadOnlyList<int> Lines, bool OutsideRoll, bool Lost = false);
+    /// catalysts and magnitude modifiers can cause; the value is kept. Lost: a number that says nothing about the stats.
+    /// Untold: the stats that no number says anything about; they have the game's value.</summary>
+    internal sealed record Found(ItemMod Mod, IReadOnlyList<int> Lines, bool OutsideRoll, bool Lost, IReadOnlyList<int> Untold);
 
     sealed record Entry(string Id, string[] Lines);
     sealed record Token(double Low, double High)
@@ -23,7 +24,7 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         public bool Holds(double value) => value >= Math.Min(Low, High) - 1e-6 && value <= Math.Max(Low, High) + 1e-6;
         public double Distance(double value) => Math.Max(0, Math.Max(Math.Min(Low, High) - value, value - Math.Max(Low, High)));
     }
-    sealed record Candidate(Entry Entry, ModCatalog.Mod Mod, ModSection Section, int[] Lines, int[] Values, bool Outside, double Distance, bool Lost);
+    sealed record Candidate(Entry Entry, ModCatalog.Mod Mod, ModSection Section, int[] Lines, int[] Values, bool Outside, double Distance, bool Lost, int[] Untold);
 
     static readonly Regex Number = new(@"([+-]?)\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)|[+-]?\d+(?:\.\d+)?", RegexOptions.CultureInvariant);
     static readonly Lazy<ModText> Bundled = new(() =>
@@ -77,7 +78,7 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         {
             if (candidate.Lines.Any(used.Contains)) continue;
             used.UnionWith(candidate.Lines);
-            result.Add(new(new(candidate.Section, candidate.Mod.Hash, candidate.Values), candidate.Lines, candidate.Outside, candidate.Lost));
+            result.Add(new(new(candidate.Section, candidate.Mod.Hash, candidate.Values), candidate.Lines, candidate.Outside, candidate.Lost, candidate.Untold));
         }
         return result;
     }
@@ -114,12 +115,12 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         var tokens = entry.Lines.SelectMany(Tokens).ToArray();
         var numbers = chosen.SelectMany(i => Values(lines[i].Text)).ToArray();
         if (tokens.Length != numbers.Length) return null;
-        return StatValues(mod, tokens, numbers) is var (values, lost) ? new(entry, mod, section, [.. chosen], values,
+        return StatValues(mod, tokens, numbers) is var (values, lost, untold) ? new(entry, mod, section, [.. chosen], values,
             Enumerable.Range(0, tokens.Length).Any(i => !tokens[i].Holds(numbers[i])),
-            Enumerable.Range(0, tokens.Length).Sum(i => tokens[i].Distance(numbers[i])), lost) : null;
+            Enumerable.Range(0, tokens.Length).Sum(i => tokens[i].Distance(numbers[i])), lost, untold) : null;
     }
 
-    static (int[] Values, bool Lost)? StatValues(ModCatalog.Mod mod, Token[] tokens, double[] numbers)
+    static (int[] Values, bool Lost, int[] Untold)? StatValues(ModCatalog.Mod mod, Token[] tokens, double[] numbers)
     {
         var free = Enumerable.Range(0, tokens.Length).ToList();
         var values = new int?[mod.Stats.Count];
@@ -170,8 +171,9 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
             // The same as before: the number is of something else, or too close to tell.
             if (value != mod.Stats[only].Min) { values[only] = value; free.Remove(last); }
         }
-        for (int s = 0; s < values.Length; s++) values[s] ??= mod.Stats[s].Min;
-        return ([.. values.Select(v => v!.Value)], free.Any(i => tokens[i].Low == tokens[i].High && Changed(i)));
+        int[] untold = [.. Enumerable.Range(0, values.Length).Where(s => values[s] is null)];
+        foreach (int s in untold) values[s] = mod.Stats[s].Min;
+        return ([.. values.Select(v => v!.Value)], free.Any(i => tokens[i].Low == tokens[i].High && Changed(i)), untold);
     }
 
     /// <summary>

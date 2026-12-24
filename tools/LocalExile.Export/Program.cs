@@ -82,8 +82,10 @@ static class ExportCommand
         var progress = PathOfBuildingCharacters.Prepare(build, data, () => NativeGraph.Load(data), supportedTattoos);
         var catalog = new ItemCatalog(data, ModdedMods.Load(data));
         using var uniques = SaveDatabase.OpenUniqueCatalog(connection, database, data);
+        ItemSend.UniqueDefinition? Known(string title, ItemCatalog.BaseType type, GameServer.Core.Protocol.Instance.Item item) =>
+            ItemSend.Definition(connection, title, type, item, database, data, uniques, catalog.Modded);
         var equipment = PathOfBuildingItems.Materialize(build, catalog, data, (definition, type, item, own) =>
-            ItemSend.Definition(connection, ItemSend.Title(definition.Text), type, item, database, data, uniques, catalog.Modded) is { } unique ? ItemSend.Completed(item, type, unique, catalog.Mods, own) : item);
+            Known(ItemSend.Title(definition.Text), type, item) is { } unique ? ItemSend.Completed(item, type, unique, catalog.Mods, own) : item, Known);
         var saveModel = progress.ToSave(equipment);
         string save = JsonSerializer.Serialize(saveModel);
         var compatibility = Compatibility.Check(build, progress, equipment, catalog, data, version);
