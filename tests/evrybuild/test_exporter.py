@@ -398,23 +398,32 @@ class ItemSendTests(ExportBase):
         self.character('Checked'); self.assertTrue(self.send(name='Checked',item='Rarity: UNIQUE\nFixture\nIron Ring')['incompleteUnique'])
         self.assertEqual([('Life',[1000]),('Speed',[7])],mods); self.assertTrue(any("doesn't have 1 of them" in w for w in warnings),warnings)
 
-    def test_the_lines_of_any_unique_are_its_own_modifiers_and_not_a_hybrid_of_them(self):
+    def ordinary_unique(self, stats, mods, own, text):
         def mod(id,hash16,type,*stats): return dict(Id=id,HASH16=hash16,Name='',Domain=1,GenerationType=type,Level=1,Families=[],SpawnWeight_TagsKeys=[],SpawnWeight_Values=[],
             GenerationWeight_TagsKeys=[],GenerationWeight_Values=[],IsEssenceOnlyModifier=False,**{f'StatsKey{i+1}':stats[i][0] if i<len(stats) else None for i in range(8)},
             **{f'Stat{i+1}{end}':stats[i][1+(end=='Max')] if i<len(stats) else 0 for i in range(8) for end in ('Min','Max')})
-        # On a ring, a hybrid of stats that aren't local fits better by itself.
-        armour,block='LocalIncreasedPhysicalDamageReductionRatingPercentUnique__25','AdditionalBlockChanceUnique__9'
-        self.table('Stats',[{'Id':'armour','IsLocal':True},{'Id':'block','IsLocal':True},{'Id':'all_armour','IsLocal':False},{'Id':'all_block','IsLocal':False}])
-        self.table('Mods',[mod(armour,100,3,(0,150,250)),mod(block,101,3,(1,20,25)),
-            mod('LocalIncreasedPhysicalDamageReductionRatingPercentAndAdditionalBlockChance2',102,1,(2,31,36),(3,3,3))])
+        self.table('Stats',[{'Id':f'stat{i}','IsLocal':local} for i,local in enumerate(stats)]); self.table('Mods',[mod(id,100+i,*rest) for i,(id,*rest) in enumerate(mods)])
         self.table('Words',[{'Text':'Fixture','HASH32':5,'Wordlist':6}]); self.table('UniqueStashLayout',[{'WordsKey':0,'ItemVisualIdentityKey':0}])
         with connect(self.data/'world.db') as world:
             world.execute('CREATE TABLE catalog_entries(kind TEXT,key TEXT,payload TEXT,enabled INTEGER)')
-            world.execute("INSERT INTO catalog_entries VALUES('unique_item','Fixture|Metadata/Items/IronRing',?,1)",(json.dumps({'Name':'Fixture','BaseTypeId':'Metadata/Items/IronRing','Mods':[armour,block]}),))
-        self.character('Hybrid'); item='Rarity: UNIQUE\nFixture\nIron Ring\nImplicits: 0\n178% increased Armour\n+23% Chance to Block'
-        preview=self.send(name='Hybrid',item=item); self.assertTrue(preview['ok'],preview); self.assertEqual([],preview['warnings'])
-        self.assertTrue(self.send('item-send',name='Hybrid',item=item,previewKey=preview['previewKey'])['ok'])
-        self.assertEqual([(armour,[178]),(block,[23])],[(m['Id'],m['Values']) for m in self.saved('Hybrid')['Inventories']['0'][-1]['Item']['Mods']])
+            world.execute("INSERT INTO catalog_entries VALUES('unique_item','Fixture|Metadata/Items/IronRing',?,1)",(json.dumps({'Name':'Fixture','BaseTypeId':'Metadata/Items/IronRing','Mods':own}),))
+        self.character('Ordinary'); item='Rarity: UNIQUE\nFixture\nIron Ring\n'+text
+        preview=self.send(name='Ordinary',item=item); self.assertTrue(preview['ok'],preview); self.assertEqual([],preview['warnings'])
+        self.assertTrue(self.send('item-send',name='Ordinary',item=item,previewKey=preview['previewKey'])['ok'])
+        return [(m['Id'],m['Values']) for m in self.saved('Ordinary')['Inventories']['0'][-1]['Item']['Mods']]
+
+    def test_the_lines_of_any_unique_are_its_own_modifiers_and_not_a_hybrid_of_them(self):
+        # On a ring, a hybrid of stats that aren't local fits better by itself.
+        armour,block='LocalIncreasedPhysicalDamageReductionRatingPercentUnique__25','AdditionalBlockChanceUnique__9'
+        self.assertEqual([(armour,[178]),(block,[23])],self.ordinary_unique([True,True,False,False],[(armour,3,(0,150,250)),(block,3,(1,20,25)),
+            ('LocalIncreasedPhysicalDamageReductionRatingPercentAndAdditionalBlockChance2',1,(2,31,36),(3,3,3))],[armour,block],
+            'Implicits: 0\n178% increased Armour\n+23% Chance to Block'))
+
+    def test_an_implicit_and_an_explicit_with_the_same_text_keep_their_values(self):
+        implicit,explicit='ItemFoundRarityIncreaseImplicitRing1','ItemFoundRarityIncreaseUniqueRing3'
+        self.table('BaseItemTypes',[{**row,'Implicit_ModsKeys':[0]} for row in json.loads((self.data/'tables/BaseItemTypes.json').read_text())])
+        self.assertEqual([(implicit,[12]),(explicit,[65])],self.ordinary_unique([False],[(implicit,3,(0,6,15)),(explicit,3,(0,50,70))],[explicit],
+            'Implicits: 1\n12% increased Rarity of Items found\n65% increased Rarity of Items found'))
 
     def test_a_chosen_modifier_is_taken_by_its_id_or_named_as_left_out(self):
         self.test_a_unique_a_mod_changed_has_the_servers_modifiers()

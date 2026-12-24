@@ -134,7 +134,7 @@ public sealed class ModTextTests : IDisposable
     public void A_uniques_own_modifiers_come_before_a_hybrid_of_the_same_lines()
     {
         var found = Text.Resolve([new(ModSection.Explicit, "+900 to Armour"), new(ModSection.Explicit, "+65 to maximum Energy Shield")], Armour,
-            Rare with { Rarity = ItemRarity.Unique }, mods, own: new HashSet<string> { "LocalArmour" });
+            Rare with { Rarity = ItemRarity.Unique }, mods, own: new HashSet<(ModSection, string)> { (ModSection.Explicit, "localarmour") });
         Assert.Equal("LocalArmour", Id(Assert.Single(found)));
     }
 

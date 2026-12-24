@@ -404,8 +404,7 @@ static class PathOfBuildingItems
             var texts = unresolved.Select(u => u.Line).Concat(translated.Select(t => t.Line))
                 .Select(l => new ModText.Line(l.Section, l.Text)).ToArray();
             var known = item.Rarity == ItemRarity.Unique ? unique?.Invoke(title!, type, item) : null;
-            var ownMods = item.Rarity != ItemRarity.Unique ? null : (known?.Mods ?? []).Concat(known?.Implicits ?? [])
-                .Concat(catalog.Modded?.Changed(title!, type)?.Tops.Keys.Select(k => k.Mod) ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var ownMods = item.Rarity == ItemRarity.Unique ? OwnMods(known, catalog.Modded?.Changed(title!, type), type) : null;
             var found = ModText.Embedded.Resolve(texts, type, item, catalog.GameMods, catalog.Modded, ownMods)
                 .Where(f => f.Lines.Any(i => i < unresolved.Count)).ToArray();
             for (int f = 0; f < found.Length; f++)
@@ -555,6 +554,16 @@ static class PathOfBuildingItems
                 return item with { NameWords = [prefix.Hash, suffix.Hash] };
         warnings.Add($"Rare item name '{title}' has no native Words.dat name; its base name is used, with its stats preserved.");
         return item;
+    }
+
+    // An implicit and an explicit modifier of a unique can have the same text. Without implicits of its own it has the base's.
+    // The options a player chooses from are only in what the server changed, in no section.
+    static HashSet<(ModSection, string)> OwnMods(ItemSend.UniqueDefinition? known, ModdedMods.Unique? changed, ItemCatalog.BaseType type)
+    {
+        string[] mods = known?.Mods ?? [], implicits = known?.Implicits ?? [.. (type.Implicits ?? []).Select(m => m.Id)];
+        var options = (changed?.Tops.Keys.Select(k => k.Mod) ?? []).Except(mods.Concat(implicits), StringComparer.OrdinalIgnoreCase).ToArray();
+        return [.. mods.Concat(options).Select(id => (ModSection.Explicit, id.ToLowerInvariant())),
+            .. implicits.Concat(options).Select(id => (ModSection.Implicit, id.ToLowerInvariant()))];
     }
 
     internal const string ChosenModifier = "chosen modifier";

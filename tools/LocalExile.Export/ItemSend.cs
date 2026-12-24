@@ -116,7 +116,7 @@ static class ItemSend
         var parsed = item.Mods.ToList(); int filled = 0;
         ItemMod Resolve(ModCatalog.Mod mod, ModSection section)
         {
-            var match = parsed.FirstOrDefault(m => mods.ByHash(m.Hash) is { } native && Stats(native).SetEquals(Stats(mod)));
+            var match = parsed.OrderBy(m => m.Section == section ? 0 : 1).FirstOrDefault(m => mods.ByHash(m.Hash) is { } native && Stats(native).SetEquals(Stats(mod)));
             if (match is null) { filled++; return new(section, mod.Hash, [.. mod.Stats.Select(s => unique.Tops?.TryGetValue((mod.Id, s.Id), out int top) == true ? top : s.Max)]); }
             parsed.Remove(match);
             var values = mods.ByHash(match.Hash)!.Stats.Select((s, i) => (s.Id, Value: match.Values[i])).ToDictionary(s => s.Id, s => s.Value);

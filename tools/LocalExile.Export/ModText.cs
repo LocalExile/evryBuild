@@ -56,7 +56,7 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
 
     /// <summary>The best modifiers for these lines. Each line is used at most once; a line no modifier fits is left out.</summary>
     public IReadOnlyList<Found> Resolve(IReadOnlyList<Line> lines, ItemCatalog.BaseType type, Item item, ModCatalog mods, ModdedMods? modded = null,
-        IReadOnlySet<string>? own = null)
+        IReadOnlySet<(ModSection Section, string Id)>? own = null)
     {
         var candidates = new List<Candidate>();
         var seen = new HashSet<(string, ModSection)>();
@@ -69,7 +69,7 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         // What a modifier does outranks how well its roll fits: "+397 to Armour" on a body armour is the item's own armour
         // even when a catalyst lifts it past every local roll, and an in-range global armour stat would be a different item.
         // Before all of that come the modifiers a unique is known to have: two of its lines can read as a hybrid of the game.
-        foreach (var candidate in candidates.OrderByDescending(c => own?.Contains(c.Mod.Id) == true)
+        foreach (var candidate in candidates.OrderByDescending(c => own?.Contains((c.Section, c.Mod.Id.ToLowerInvariant())) == true)
             .ThenByDescending(c => DomainFit(c.Mod, type)).ThenByDescending(c => LocalFit(c.Mod, type))
             .ThenByDescending(c => SectionFits(c.Mod, c.Section, item))
             .ThenBy(c => c.Outside).ThenByDescending(c => c.Lines.Length).ThenBy(c => c.Distance)
