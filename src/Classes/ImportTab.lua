@@ -216,6 +216,11 @@ function ImportTabClass:Draw(viewPort, inputEvents)
 	self:DrawControls(viewPort)
 end
 
+---The passive an imported jewel is in, nil when its place isn't one of this tree's sockets.
+function ImportTabClass:JewelSocketOf(itemData)
+	return type(itemData.x) == "number" and self.build.latestTree.jewelSlots[itemData.x + 1] or nil
+end
+
 ---The tree version a character's class or ascendancy is in, and its name there. Fails when there is none.
 function ImportTabClass:TreeVersionOf(charData)
 	local ruthless = charData.league:match("Ruthless") and "_ruthless" or ""
@@ -236,7 +241,8 @@ function ImportTabClass:TreeVersionOf(charData)
 	end
 	if not name and ruthless ~= "" then
 		-- One a server's mod changed is the game's own in the Ruthless tree.
-		local changed = main:LoadTree(latestTreeVersion).ascendNameMap[class]
+		local latest = main:LoadTree(latestTreeVersion)
+		local changed = latest and latest.ascendNameMap[class]
 		treeVersion = baseTreeVersion..ruthless
 		name = changed and changed.ascendClass.id and find(treeVersion, changed.ascendClass.id)
 	end
@@ -600,7 +606,7 @@ local slotMap = { ["Weapon"] = "Weapon 1", ["Offhand"] = "Weapon 2", ["Weapon2"]
 function ImportTabClass:ImportItem(itemData, slotName, ignoreWeaponSwap, itemSetId)
 	if not slotName then
 		if itemData.inventoryId == "PassiveJewels" then
-			local socket = self.build.latestTree.jewelSlots[itemData.x + 1]
+			local socket = self:JewelSocketOf(itemData)
 			slotName = socket and "Jewel "..socket
 		elseif itemData.inventoryId == "Flask" then
 			slotName = "Flask "..(itemData.x + 1)

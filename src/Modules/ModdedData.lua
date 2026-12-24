@@ -151,10 +151,11 @@ local shapes = {
 	uniques = record({
 		name = shape.text, base = shape.text, implicits = modifiers, mods = modifiers, ["limit?"] = shape.count, ["corrupted?"] = shape.truth, ["influences?"] = shape.text,
 		["groups?"] = list(record({ count = shape.count, options = modifiers, ["section?"] = shape.text })),
-		["variants?"] = list(record({ ["name?"] = shape.text, ["base?"] = shape.text, mods = modifiers })),
+		["variants?"] = list(record({ ["name?"] = shape.text, ["base?"] = shape.text, mods = modifiers, ["implicits?"] = modifiers })),
 	}),
 	uniqueLevels = record({ name = shape.text, base = shape.text, level = shape.count }),
 	foulborn = record({ pairs = list(pair(shape.text, modifier)) }),
+	-- What a number after ":" is left out for is 0 at every level, a cost multiplier too: Mjolner's gem has that one in the game.
 	skills = record({
 		cast = shape.count, ["quality?"] = weights,
 		stats = map(function(value) return shape.number(value) or list(shape.number)(value) end),
@@ -181,12 +182,12 @@ end
 
 -- ---- Finding and reading the file ----
 
-local function readFile(path)
+local function readFile(path, maxSize)
 	local file = io.open(path, "rb")
 	if not file then return end
 	local size = file:seek("end")
 	file:seek("set")
-	local text = size and size <= M.maxSize and file:read("*a") or nil
+	local text = size and size <= (maxSize or M.maxSize) and file:read("*a") or nil
 	file:close()
 	return text
 end
@@ -203,9 +204,10 @@ end
 ---The folder of the server's data, as chosen in the LocalExile dialogs.
 ---@return string?
 function M.DataFolder(folder)
-	local text = folder and readFile(folder.."LocalExile.json")
-	local preferences = text and require("dkjson").decode(text)
-	if type(preferences) ~= "table" then return end
+	-- As large as LocalExile.ReadPreferences takes it.
+	local text = folder and readFile(folder.."LocalExile.json", 16384)
+	local ok, preferences = pcall(require("dkjson").decode, text or "")
+	if not ok or type(preferences) ~= "table" then return end
 	local function chosen(key)
 		return type(preferences[key]) == "string" and preferences[key]:match("%S") and preferences[key]:gsub("[/\\]+$", "")
 	end
@@ -218,11 +220,12 @@ end
 local function decode(text)
 	local ok, value, _, err = pcall(require("dkjson").decode, text)
 	if not ok then return nil, value end
-	if type(value) ~= "table" or type(value.changed) ~= "table" then
+	-- dkjson marks what was a list: one without entries looks like an object otherwise.
+	if type(value) ~= "table" or type(value.changed) ~= "table" or (getmetatable(value.changed) or { }).__jsontype == "array" then
 		return nil, err or "it is no list of changes"
 	end
-	if (tonumber(value.format) or 0) > M.format then
-		return nil, "it is from a newer evryBuild Sync; update evryBuild"
+	if value.format ~= M.format then
+		return nil, type(value.format) == "number" and value.format > M.format and "it is from a newer evryBuild Sync; update evryBuild" or "its format is unknown"
 	end
 	for name, entries in pairs(value.changed) do
 		if shapes[name] and type(entries) == "table" then
@@ -285,11 +288,10 @@ function M:HasChanged()
 	-- Another program can hold the file for a moment: it is gone when it is the next time too.
 	self.missing = not text and not self.missing
 	if self.missing or text == self.text then return false end
-	local before = self.text
 	self.text = text
-	-- A server without changes writes the file too.
+	-- A server without changes writes the file too: that is nothing new to a program that has none.
 	local snapshot = text and decode(text)
-	return self.version ~= nil or before ~= nil and text ~= nil or snapshot ~= nil and (next(snapshot.changed) or next(snapshot.removed) or next(snapshot.grants)) ~= nil
+	return self.version ~= nil or snapshot ~= nil and (next(snapshot.changed) or next(snapshot.removed) or next(snapshot.grants)) ~= nil
 end
 
 local function kind(name)
@@ -313,6 +315,21 @@ end
 
 -- ---- Texts ----
 
+-- The file of descriptions that only has a stat for tinctures or grafts.
+local ownScopes
+local function ownScope(name)
+	if not ownScopes then
+		ownScopes = { }
+		local usual = LoadModule("Data/StatDescriptions/stat_descriptions")
+		for _, scope in ipairs({ "tincture_stat_descriptions", "graft_stat_descriptions" }) do
+			for stat in pairs(LoadModule("Data/StatDescriptions/"..scope)) do
+				if type(stat) == "string" and not usual[stat] then ownScopes[stat] = ownScopes[stat] or scope end
+			end
+		end
+	end
+	return ownScopes[name]
+end
+
 ---The lines of stats, as the game writes them.
 ---@param stats any[] {id, value} or {id, lowest, highest} each
 ---@param scope string?
@@ -324,12 +341,9 @@ function M.Lines(stats, scope)
 		local before = values[stat[1]]
 		values[stat[1]] = { min = min + (before and before.min or 0), max = max + (before and before.max or 0) }
 	end
+	-- What only tinctures and grafts have is in files of their own, which go on with the usual one.
+	for _, stat in ipairs(not scope and stats or { }) do scope = scope or ownScope(stat[1]) end
 	local lines = data.describeStats(values, scope or "stat_descriptions")
-	-- What only tinctures and grafts have is in files of their own.
-	for _, other in ipairs(not scope and #lines < #(stats or { }) and { "tincture_stat_descriptions", "graft_stat_descriptions" } or { }) do
-		local own = data.describeStats(values, other)
-		if #own > #lines then lines = own end
-	end
 	local out, class = { }, nil
 	for _, line in ipairs(lines) do
 		line = sanitiseText(line)
@@ -464,7 +478,7 @@ local function patchAscendancy(tree, id, entry)
 			end
 			ascendancy.name = entry.name
 			ascendancy.flavourText = tostring(entry.flavour or ""):gsub("\r", "")
-			ascendancy.flavourTextColour = r and ("%02x%02x%02x"):format(r, g, b) or ascendancy.flavourTextColour or "ffffff"
+			ascendancy.flavourTextColour = r and ("%02x%02x%02x"):format(m_min(r, 255), m_min(g, 255), m_min(b, 255)) or ascendancy.flavourTextColour or "ffffff"
 			if #rect == 4 then
 				ascendancy.flavourTextRect = { x = rect[1], y = rect[2], width = rect[3], height = rect[4] }
 			end
@@ -630,11 +644,14 @@ function M:AddOldSprites(tree)
 					tree:LoadImage(file, sprites.filename, sheet, "CLAMP")
 					sheets[file] = sheet
 				end
-				tree.spriteMap[name] = tree.spriteMap[name] or { }
-				tree.spriteMap[name][spriteType] = {
-					handle = sheet.handle, width = coords.w, height = coords.h,
-					coords.x / sheet.width, coords.y / sheet.height, (coords.x + coords.w) / sheet.width, (coords.y + coords.h) / sheet.height,
-				}
+				-- An image that isn't there or can't be read has no size: the passive goes without its icon.
+				if (sheet.width or 0) > 0 and (sheet.height or 0) > 0 then
+					tree.spriteMap[name] = tree.spriteMap[name] or { }
+					tree.spriteMap[name][spriteType] = {
+						handle = sheet.handle, width = coords.w, height = coords.h,
+						coords.x / sheet.width, coords.y / sheet.height, (coords.x + coords.w) / sheet.width, (coords.y + coords.h) / sheet.height,
+					}
+				end
 			end
 		end
 	end
@@ -973,6 +990,11 @@ local function uniqueHeader(raw)
 	return raw:match("^%s*([^\n]+)\n([^\n]+)")
 end
 
+-- A base as the server names it: without which variant has it, and which of several of that name it is.
+local function usualBase(text)
+	return plain((text:gsub("%b{}", ""):gsub(" %(.+%)$", "")))
+end
+
 -- The bases a text names, and how many choices it has besides the versions of the game.
 local function basesOf(raw)
 	local found, line = { }, 0
@@ -997,7 +1019,7 @@ end
 -- The number in these stands for one of a list that only the game has, such as a gem.
 local function picksFromList(mod)
 	for _, stat in ipairs(mod.stats) do
-		if stat[2] ~= stat[3] and (stat[1]:match("_index") or stat[1] == "local_jewel_variable_ring_radius_value") then return true end
+		if stat[3] and stat[2] ~= stat[3] and (stat[1]:match("_index") or stat[1] == "local_jewel_variable_ring_radius_value") then return true end
 	end
 	return false
 end
@@ -1123,7 +1145,7 @@ local function writeUnique(data, entry, old)
 		for _, stat in ipairs(mod.stats) do
 			if radiusStats[stat[1]] and not hasRadius then
 				for _, radius in ipairs(data.jewelRadii["3_16"]) do
-					if radius.inner == 0 and radius.outer == stat[3] then
+					if radius.inner == 0 and radius.outer == (stat[3] or stat[2]) then
 						t_insert(kept, "Radius: "..radius.label)
 						hasRadius = true
 					end
@@ -1253,7 +1275,7 @@ function M:PatchUniques(data)
 		local found = places[plain(entry.name)] or { }
 		local place = #found == 1 and found[1]
 		for _, one in ipairs(found) do
-			if one.base and one.base:gsub("%b{}", ""):gsub(" %(.+%)$", "") == plain(entry.base) then place = one end
+			if one.base and usualBase(one.base) == plain(entry.base) then place = one end
 		end
 		-- The server has one unique for each of these bases: the changed one stands beside evryBuild's own.
 		if place and #basesOf(place.raw) > 1 and #(entry.variants or { }) < 2 then place = nil end
@@ -1275,7 +1297,7 @@ function M:PatchUniques(data)
 		local levelled
 		local function level(raw)
 			local name, base = uniqueHeader(raw)
-			if plain(name) ~= plain(entry.name) or plain(baseOf[raw] or base:gsub("%b{}", ""):gsub(" %(.+%)$", "")) ~= plain(entry.base) and #(places[name] or { }) > 1 then return end
+			if plain(name) ~= plain(entry.name) or usualBase(baseOf[raw] or base) ~= plain(entry.base) and #(places[plain(name)] or { }) > 1 then return end
 			levelled = true
 			raw = raw:gsub("\nLevelReq: %d+", ""):gsub("\nRequires Level:? %d+[^\n]*", "")
 			return (raw:gsub("^(%s*[^\n]+\n[^\n]+\n)", "%1LevelReq: "..entry.level.."\n", 1))
@@ -1286,7 +1308,7 @@ function M:PatchUniques(data)
 	for _, id in ipairs(removed("uniques")) do
 		local name, base = plain(id):match("^(.-)|(.+)$")
 		for _, one in ipairs(places[name or plain(id)] or { }) do
-			if #places[name or plain(id)] == 1 or one.base == base then one.list[one.index] = nil end
+			if #places[name or plain(id)] == 1 or usualBase(one.base) == base then one.list[one.index] = nil end
 		end
 	end
 	data.uniques.modded = added
@@ -1325,7 +1347,7 @@ local function keptStat(name) return name == "base_skill_is_instant" end
 
 -- The parts of a skill that change, with the server's numbers.
 local function moddedSkill(skill, entry)
-	local new = { castTime = (skill.castTime or entry.cast ~= 1000) and entry.cast / 1000 or nil, stats = copyTable(skill.stats), constantStats = copyTable(skill.constantStats or { }), levels = copyTable(skill.levels) }
+	local new = { castTime = (skill.castTime or entry.cast ~= 1000) and entry.cast / 1000 or nil, stats = copyTable(skill.stats), constantStats = copyTable(skill.constantStats or { }), levels = copyTable(skill.levels), qualityStats = skill.qualityStats }
 	if entry.quality then
 		new.qualityStats = { }
 		for i, stat in ipairs(entry.quality) do new.qualityStats[i] = { stat[1], stat[2] / 1000 } end

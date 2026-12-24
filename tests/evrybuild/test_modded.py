@@ -19,6 +19,8 @@ RUNTIME = ROOT / 'runtime'
 # Of the game's item classes that share a type here.
 NEW_BASES = [('Life', 'LifeFlask'), ('Mana', 'ManaFlask'), ('Hybrid', 'HybridFlask'), ('Utility', 'UtilityFlask'), ('Sword', 'One Hand Sword'),
     ('Rapier', 'Thrusting One Hand Sword'), ('Dagger', 'Dagger'), ('Rune', 'Rune Dagger'), ('Staff', 'Staff'), ('Warstaff', 'Warstaff'), ('Eye', 'AbyssJewel'), ('Charm', 'AnimalCharm')]
+# Only an older tree has its image.
+ICON = 'Art/2DArt/SkillIcons/passives/AttackTotemMultiple.png'
 def stat_mod(stat, low, high): return {'id': 'Test', 'stats': [[stat, low, high]]}
 
 SNAPSHOT = {
@@ -47,7 +49,7 @@ SNAPSHOT = {
             'affliction_maximum_life': {'skill': 1, 'name': 'Life', 'stats': [['maximum_life_+%', 8]], 'icon': ''},
         },
         'ascendancies': {'TestAscendancy': {'name': 'Tester', 'character': 'Witch', 'rect': '', 'colour': '', 'flavour': ''},
-            'Necromancer': {'name': 'Bonecaller', 'character': 'Witch', 'rect': '', 'colour': '', 'flavour': ''}},
+            'Necromancer': {'name': 'Bonecaller', 'character': 'Witch', 'rect': '', 'colour': '300, 10, 20', 'flavour': ''}},
         'uniques': {'Facebreaker': {'name': 'Facebreaker', 'base': 'Stealth Gloves', 'level': 1, 'implicits': [], 'mods': [{'id': 'CriticalMultiplierUniqueGlovesDexInt2', 'stats': [['base_critical_strike_multiplier_+', 90, 90]]}]},
             # On another base, on one of several with that name, with a base for each variant, and on a base evryBuild writes without the umlaut.
             "Kaom's Sign": {'name': "Kaom's Sign", 'base': 'Coral Ring', 'implicits': [stat_mod('base_maximum_life', 20, 30)], 'mods': [stat_mod('additional_strength', 10, 20)],
@@ -69,8 +71,9 @@ SNAPSHOT = {
             'Pearl of Tsoatha': {'name': 'Pearl of Tsoatha', 'base': 'Prismatic Ring', 'implicits': [{'id': 'AllResistancesImplicitRing1', 'stats': [['base_resist_all_elements_%', 8, 10]]}],
                 'mods': [{'id': 'AllResistancesUniqueRing98', 'stats': [['base_resist_all_elements_%', 27, 34]]}, {'id': 'ElementalDamageUnique__5', 'stats': [['elemental_damage_+%', 60, 90]]},
                     stat_mod('local_pearl_random_support_gem_1_index', 1, 164)]},
-            'Test Band': {'name': 'Test Band', 'base': 'Iron Ring', 'level': 1, 'implicits': [], 'mods': [{'id': 'TestUnique', 'stats': [['base_maximum_life', 30, 40]]}]}},
-        'skills': {'Fireball': {'cast': 500, 'stats': {':requires': 1}}, 'EnduringCry': {'cast': 800, 'stats': {':requires': 16}}, 'FlamethrowerTrap': {'cast': 1000, 'stats': {':requires': 16, 'base_skill_effect_duration': 8000}}},
+            'Test Band': {'name': 'Test Band', 'base': 'Iron Ring', 'level': 1, 'implicits': [], 'mods': [{'id': 'TestUnique', 'stats': [['base_maximum_life', 30, 40]]}, {'id': 'TestOneValue', 'stats': [['base_maximum_mana', 25]]}]}},
+        # Mjolner's gem has no cost in the game either, which the server leaves out.
+        'skills': {'SupportUniqueMjolnerLightningSpellsCastOnHit': {'cast': 1000, 'stats': {':requires': 1}}, 'Fireball': {'cast': 500, 'stats': {':requires': 1}}, 'EnduringCry': {'cast': 800, 'stats': {':requires': 16}}, 'FlamethrowerTrap': {'cast': 1000, 'stats': {':requires': 16, 'base_skill_effect_duration': 8000}}},
         # Of a wrong kind where evryBuild would only notice when it calculates.
         'classes': {'Witch': {'strength': 14, 'dexterity': 14, 'intelligence': 32, 'life': 'abc', 'mana': 34}},
         'cluster': {'alsoGrant': {'thousand': 2000}},
@@ -432,6 +435,88 @@ local target = moddedData.LatestLike("3_28_ruthless")
 result.converted = { target }
 for i = 1, 2 do build.treeTab:SetActiveSpec(i); build.treeTab:ConvertToVersion(target, true, false); table.insert(result.converted, build.treeTab.specList[i].treeVersion) end
 result.stays = moddedData.LatestLike("3_29_ruthless")
+-- What the server leaves out of a gem.
+result.gems = { #data.skills.Fireball.qualityStats, data.skills.SupportUniqueMjolnerLightningSpellsCastOnHit.levels[1].manaMultiplier }
+result.withoutLevel = pcall(build.skillsTab.SetGemRequirements, build.skillsTab, { level = 99, gemData = { grantedEffect = data.skills.Fireball } })
+do
+	-- A jewel without a place or a name.
+	newBuild()
+	local jewels = { { inventoryId = "PassiveJewels", typeLine = "Cobalt Jewel" }, { inventoryId = "PassiveJewels", x = 60, name = " " } }
+	for i, jewel in ipairs(jewels) do jewel.id, jewel.frameType, jewel.properties, jewel.explicitMods = tostring(i), 2, {}, {} end
+	local ok, _, unplaced = pcall(LE.ApplyImport, build.importTab, { class = "Witch", level = 50, league = "Standard", equipment = {}, jewels = jewels, passives = { hashes = {}, hashes_ex = {} } }, { tree = true, items = true })
+	result.nameless = { ok, unplaced }
+	-- Totems of the last 8 seconds.
+	local function condition(option, skill)
+		newBuild(); if option then build.configTab.input[option] = true end
+		if skill then build.skillsTab:PasteSocketGroup("Slot: Body Armour\n"..skill.." 20/0  1\n"); build.mainSocketGroup = 1 end
+		build.configTab:BuildModList(); frame()
+		local modDB = build.calcsTab.mainEnv.modDB
+		local function met(name) return modDB:Flag(nil, "Condition:"..name) == true or modDB.conditions[name] == true end
+		return { met("SummonedTotemRecently"), met("SummonedTotemInPast8Sec") }
+	end
+	result.totems = { condition(), condition("conditionSummonedTotemInPast8Sec"), condition("conditionSummonedTotemRecently"), condition(nil, "Holy Flame Totem"),
+		modLib.parseMod("40% increased Critical Strike Chance if you've Summoned a Totem in the past 8 seconds")[1][1].var }
+	-- Numbers with more than one full stop.
+	local first, second = copyTable(data.itemMods.Item.IncreasedLife3), copyTable(data.itemMods.Item.IncreasedLife4)
+	first[1], second[1] = "Version 1.2.3 of 10..", "Version 1.2.3 of 5.."; second.statOrder = first.statOrder
+	data.itemMods.Item.TestDots1, data.itemMods.Item.TestDots2 = first, second
+	local item = new("Item"):Item("Rarity: RARE\nTest\nAstral Plate\nCrafted: true\nPrefix: TestDots1\nPrefix: TestDots2\nItem Level: 90\nImplicits: 0")
+	local ok, err = pcall(item.Craft, item)
+	result.dots = ok and item.explicitModLines[1].line or tostring(err)
+	data.itemMods.Item.TestDots1, data.itemMods.Item.TestDots2 = nil, nil
+	-- With variant groups, a line that is only for a variant is of no group and stays hidden: the exporter does the same.
+	item = new("Item"):Item("Rarity: MAGIC\nIron Ring\nVariant: A\nVariant: B\nSelected Variant Group: 1=1\nImplicits: 0\n{group:1}{variant:1}+12 to maximum Life\n{variant:1,2}+16 to maximum Life\n+3 to maximum Mana")
+	result.ungrouped = {}
+	for _, line in ipairs(item.explicitModLines) do table.insert(result.ungrouped, item:CheckModLineVariant(line) == true) end
+end
+result.leech = moddedData.ModifierLines("LifeLeechFromAttacksAgainstChilledEnemiesUniqueBelt14", { { "old_do_not_use_life_leech_from_attack_damage_permyriad_vs_chilled_enemies", 300, 300 } })
+result.granted = { moddedData.Lines({ { "mod_granted_passive_hash", -14586, -14586 } })[1], moddedData.Lines({ { "mod_granted_passive_hash", 50950, 50950 } })[1] }
+for _, class in pairs(main:LoadTree(latestTreeVersion).classes) do for _, own in pairs(class.classes) do if own.name == "Bonecaller" then result.clamped = own.flavourTextColour end end end
+if moddedData.version then
+	local last for _, raw in pairs(data.uniques.modded) do if raw:match("^%s*Precursor's Emblem\n") then last = raw end end
+	result.lastByTitle = last ~= nil and main.uniqueDB.byTitle["precursor's emblem"].raw == new("Item"):Item(last, "UNIQUE").raw
+end
+io.stdout:write("\nRESULT ", require("dkjson").encode(result), "\n")
+'''
+
+# The first tree again, with images of an older one (a passive's and its disabled one) that have no size and then with ones
+# that can't be loaded.
+SPRITES = r'''
+dofile("HeadlessWrapper.lua")
+local version, icon = moddedData.version, "ICON"
+local result, handle, asked = { }, NewImageHandle, 0
+local function again(load)
+	NewImageHandle = function()
+		local own = handle()
+		local usual = own.Load
+		function own:Load(name, ...) self.old = name:find("3_24", 1, true) ~= nil; if self.old then asked = asked + 1; load() end return usual(self, name, ...) end
+		function own:ImageSize() if self.old then return end return 100, 100 end
+		return own
+	end
+	main.tree[version] = nil
+	local ok, tree = pcall(main.LoadTree, main, version)
+	NewImageHandle = handle
+	table.insert(result, { ok or tostring(tree), ok and tree.nodes[50904] ~= nil and tree.spriteMap[icon] == nil, ok and tree.nodes[62002] ~= nil, asked, moddedData.treeFailed == true })
+end
+again(function() end); again(function() error("no such image") end)
+io.stdout:write("\nRESULT ", require("dkjson").encode(result), "\n")
+'''
+
+# The file while the program runs: broken, without changes, with some. And preferences nobody can read.
+WATCHED = r'''
+dofile("HeadlessWrapper.lua")
+local path = os.getenv("EVRYBUILD_MODDED")
+local folder = path:gsub("[^/\\]+$", "")
+local function write(name, text) local file = io.open(name, "wb"); file:write(text); file:close() end
+local result = { changed = { }, folders = { } }
+for _, text in ipairs({ '{"format":1,"changed":{},"removed":{},"grants":{}}', '{"form', '{"format":1,"changed":{"ascendancies":{"A":{"name":"A","character":"Witch"}}}}' }) do
+	write(path, text); table.insert(result.changed, moddedData:HasChanged())
+end
+for _, text in ipairs({ '{"dataFolder', '[1', '7', '{"a":"'..("x"):rep(20000)..'"}' }) do
+	write(folder.."LocalExile.json", text)
+	local ok, found = pcall(moddedData.DataFolder, folder)
+	table.insert(result.folders, ok and found == nil or tostring(found))
+end
 io.stdout:write("\nRESULT ", require("dkjson").encode(result), "\n")
 '''
 
@@ -445,11 +530,11 @@ def child(script=SCRIPT):
     lua.run("io.stdout:setvbuf('line')\n" + script)
 
 
-def program(snapshot):
+def program(snapshot, script=SCRIPT):
     with tempfile.TemporaryDirectory(prefix='evrybuild-modded-') as directory:
         path = Path(directory) / 'modded.json'
         if snapshot is not None: path.write_text(snapshot, encoding='utf-8')
-        run = subprocess.run([sys.executable, __file__, '--child'], capture_output=True, text=True, encoding='utf-8', errors='replace',
+        run = subprocess.run([sys.executable, __file__, '--child', script], capture_output=True, text=True, encoding='utf-8', errors='replace',
             timeout=120, env=os.environ | {'EVRYBUILD_MODDED': str(path)})
     lines = [line[7:] for line in run.stdout.splitlines() if line.startswith('RESULT ')]
     if not lines: raise AssertionError((run.stdout + run.stderr)[-3000:])
@@ -463,7 +548,12 @@ class Modded(unittest.TestCase):
         newer = json.dumps({**SNAPSHOT, 'format': 2})
         empty = json.dumps({'format': 1, 'changed': {}, 'removed': {}, 'grants': {}})
         with ThreadPoolExecutor(5) as pool:
-            cls.modded, cls.none, cls.empty, cls.broken, cls.newer = pool.map(program, (json.dumps(SNAPSHOT), None, empty, '{"format":', newer))
+            sprites = pool.submit(program, json.dumps(SNAPSHOT).replace('"Tested", "stats": [["base_maximum_life", 30]], "icon": ""', f'"Tested", "stats": [["base_maximum_life", 30]], "icon": "{ICON}"'),
+                SPRITES.replace('ICON', ICON))
+            watched = pool.submit(program, '{"format":', WATCHED)
+            cls.modded, cls.none, cls.empty, cls.broken, cls.newer, cls.unmarked, cls.listed = pool.map(program,
+                (json.dumps(SNAPSHOT), None, empty, '{"format":', newer, json.dumps({**SNAPSHOT, 'format': None}), '{"format":1,"changed":[]}'))
+            cls.sprites, cls.watched = sprites.result(), watched.result()
 
     def test_the_modded_version_is_the_default(self):
         self.assertEqual(('3_29_modded', '3.29 Modded', '3_29_modded'), tuple(self.modded[k] for k in ('latest', 'display', 'version')))
@@ -673,13 +763,51 @@ class Modded(unittest.TestCase):
         self.assertTrue(self.none['otherSize'])
         self.assertFalse(self.none['listed'])
 
+    def test_what_the_server_leaves_out_of_a_gem(self):
+        self.assertGreater(self.none['gems'][0], 0)
+        self.assertEqual(-100, self.none['gems'][1])
+        self.assertEqual(self.none['gems'], self.modded['gems'])
+        self.assertIs(True, self.modded['withoutLevel'])
+
+    def test_a_jewel_without_a_place_or_a_name(self):
+        self.assertEqual([True, ['Cobalt Jewel', 'a jewel']], self.none['nameless'])
+
+    def test_totems_of_the_last_eight_seconds(self):
+        self.assertEqual([[False, False], [False, True], [True, True], [True, True], 'SummonedTotemInPast8Sec'], self.none['totems'])
+
+    def test_crafting_with_more_than_one_full_stop(self):
+        self.assertEqual('Version 2.4.6 of 15..', self.none['dots'])
+
+    def test_a_line_only_for_a_variant_is_hidden_with_variant_groups(self):
+        self.assertEqual([True, False, True], self.none['ungrouped'])
+
+    def test_values_the_game_saves_in_another_form(self):
+        self.assertEqual(['0.6% of Attack Damage Leeched as Life against Chilled Enemies'], self.none['leech'])
+        self.assertEqual(self.none['granted'][1], self.none['granted'][0])
+        self.assertIn('50950', self.none['granted'][0])
+
+    def test_a_colour_that_is_out_of_range(self):
+        self.assertEqual('ff0a14', self.modded['clamped'])
+
+    def test_a_modifier_with_one_value(self):
+        self.assertIn('+25 to maximum Mana', self.modded['unique'])
+
+    def test_the_servers_unique_is_the_one_found_by_its_title(self):
+        self.assertIs(True, self.modded['lastByTitle'])
+
+    def test_images_that_cannot_be_used(self):
+        self.assertEqual([[True, True, True, 2, False], [True, True, False, 3, True]], self.sprites)
+
+    def test_files_that_change_while_it_runs(self):
+        self.assertEqual({'changed': [False, False, True], 'folders': [True] * 4}, self.watched)
+
     def test_nothing_changes_without_changes(self):
         self.assertEqual('3_29', self.none['latest'])
         self.assertNotIn('error', self.none)
         self.assertEqual(self.none, self.empty)
 
     def test_a_file_that_cannot_be_read_is_told_and_ignored(self):
-        for result in (self.broken, self.newer):
+        for result in (self.broken, self.newer, self.unmarked, self.listed):
             self.assertTrue(result.pop('error'))
             self.assertEqual(self.none, result)
 

@@ -99,13 +99,13 @@ public sealed class ModTextTests : IDisposable
         string data = Directory.CreateDirectory(Path.Combine(folder, "mods", "evrybuildsync")).FullName;
         File.WriteAllText(Path.Combine(data, "modded.json"), """
             {"format":1,"changed":{"uniques":{"Moved":{"name":"Moved","base":"Elsewhere","implicits":[{"id":"Leech","stats":[]}],"mods":[{"id":"UniqueLife","stats":[["life",80,90]]}],
-                "variants":[{"name":"","base":"BASE","mods":[{"id":"CrossLife","stats":[]}],"implicits":[]}]}}}}
+                "variants":[{"name":"","base":"BASE","mods":[{"id":"CrossLife","stats":[]}],"implicits":[{"id":"RingLife","stats":[["life",25]]}]}]}}}}
             """.Replace("BASE", Ring.Name));
         var modded = ModdedMods.Load(folder)!;
         var unique = modded.Apply(null, "moved", Ring)!;
         Assert.Equal(["UniqueLife", "CrossLife"], unique.Mods);
-        Assert.Null(unique.Implicits);
-        Assert.Equal(90, unique.Tops![("UniqueLife", "life")]);
+        Assert.Equal(["RingLife"], unique.Implicits);
+        Assert.Equal((90, 25), (unique.Tops![("uniquelife", "life")], unique.Tops[("RingLife", "life")]));
         Assert.Null(modded.Apply(null, "Moved", Armour));
     }
 

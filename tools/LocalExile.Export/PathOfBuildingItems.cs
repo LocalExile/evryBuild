@@ -220,11 +220,11 @@ static class PathOfBuildingItems
         if (bases.Length == 0) bases = ordinary.Where(t => string.Equals(t.GameName, baseName, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (bases.Length == 0 && rarity == ItemRarity.Magic)
         {
-            bases = ordinary.Where(t => baseName.Equals(t.Name, StringComparison.OrdinalIgnoreCase)
-                || baseName.Contains(" " + t.Name + " ", StringComparison.OrdinalIgnoreCase)
-                || baseName.StartsWith(t.Name + " ", StringComparison.OrdinalIgnoreCase)
-                || baseName.EndsWith(" " + t.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (bases.Length > 0) bases = bases.Where(t => t.Name.Length == bases.Max(b => b.Name.Length)).ToArray();
+            // The longest name in it, of the server or the game; of the same one the server's.
+            var named = ordinary.SelectMany(t => new[] { (Type: t, t.Name, Own: true), (Type: t, Name: t.GameName ?? "", Own: false) })
+                .Where(n => n.Name.Length > 0 && $" {baseName} ".Contains($" {n.Name} ", StringComparison.OrdinalIgnoreCase)).ToArray();
+            named = named.Where(n => n.Name.Length == named.Max(o => o.Name.Length)).ToArray();
+            bases = named.Where(n => n.Own || !named.Any(o => o.Own)).Select(n => n.Type).ToArray();
         }
         if (bases.Length == 0)
             throw new PathOfBuildingUnsupportedException($"base '{baseName}' is unknown or unsupported in this client's data");
@@ -246,10 +246,11 @@ static class PathOfBuildingItems
             { selectedVariant = Number(raw[18..], "selected variant", 1, 10000); continue; }
             if (raw.StartsWith("Selected Variant Group: ", StringComparison.Ordinal))
             {
-                var choice = raw[24..].Split('=');
+                var choice = raw[24..].Split('=', 2);
                 variantGroups[Number(choice[0], "variant group", 1, 10000)] = Number(choice.ElementAtOrDefault(1) ?? "", "selected variant", 1, 10000);
             }
         }
+        // As CheckModLineVariant in Item.lua: with variant groups, a line that is only for a variant is of none of them and never shows.
         bool Selected(int[] variants, int[] groups) => variantGroups.Count == 0 ? variants.Contains(selectedVariant)
             : groups.Any(g => variantGroups.TryGetValue(g, out int variant) && variants.Contains(variant));
         foreach (string raw in lines.Skip(pos))
@@ -336,7 +337,8 @@ static class PathOfBuildingItems
 
             var (line, tags, rangeValues) = ReadTags(raw, Selected);
             // The base of each variant. PoB doesn't number these with the modifiers.
-            if (!hasImplicitMarker && line != raw && ordinary.Any(t => t.Name == line)) continue;
+            if (!hasImplicitMarker && line != raw && ordinary.Any(t => line.Equals(t.Name, StringComparison.OrdinalIgnoreCase)
+                || line.Equals(t.GameName, StringComparison.OrdinalIgnoreCase))) continue;
             // Implicits counts physical text lines, including lines from inactive variants.
             bool implicitSection = implicitLines-- > 0;
             if (tags.Contains("excluded"))

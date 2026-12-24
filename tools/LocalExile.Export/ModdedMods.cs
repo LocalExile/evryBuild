@@ -34,8 +34,14 @@ sealed class ModdedMods
     public sealed record Unique(string Name, string Base, string[] Implicits, string[] Mods, bool Corrupted, IReadOnlyDictionary<(string Mod, string Stat), int> Tops,
         IReadOnlyList<Variant> Variants);
 
-    /// <summary>An item is always one of a unique's variants. The only one is how the server moves a unique to another base.</summary>
-    public sealed record Variant(string Base, string[] Mods, bool BaseImplicits);
+    /// <summary>An item is always one of a unique's variants. The only one is how the server moves a unique to another base.
+    /// Without implicits of its own it has the unique's.</summary>
+    public sealed record Variant(string Base, string[] Mods, string[]? Implicits);
+
+    // ModCatalog finds a modifier in any case.
+    static readonly IEqualityComparer<(string Mod, string Stat)> TopKeys = EqualityComparer<(string Mod, string Stat)>.Create(
+        (a, b) => a.Mod.Equals(b.Mod, StringComparison.OrdinalIgnoreCase) && a.Stat == b.Stat,
+        key => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(key.Mod), key.Stat));
 
     public List<Unique> Uniques { get; } = [];
 
@@ -46,7 +52,7 @@ sealed class ModdedMods
         return (stored ?? new(own.Name, type.Id, [])) with
         {
             Mods = own.Variants.Count == 1 ? [.. own.Mods, .. own.Variants[0].Mods] : own.Mods, Corrupted = own.Corrupted, Tops = own.Tops,
-            Implicits = own.Variants.Any(v => v.Base == type.Name && v.BaseImplicits) ? null : own.Implicits,
+            Implicits = own.Variants.FirstOrDefault(v => v.Base == type.Name && v.Implicits is not null)?.Implicits ?? own.Implicits,
         };
     }
 
@@ -67,6 +73,7 @@ sealed class ModdedMods
     /// <summary>Whether items can differ from the game's own.</summary>
     public bool ChangesItems => Modifiers.Count > 0 || Removed.Count > 0 || Bases.Count > 0 || BaseLevels.Count > 0;
 
+    /// <summary>Always the server's own file. evryBuild's EVRYBUILD_MODDED is for the planner alone: the character is that server's.</summary>
     public static ModdedMods Load(string folder)
     {
         var modded = new ModdedMods();
@@ -95,8 +102,11 @@ sealed class ModdedMods
         if (!changed.TryGetProperty(kind, out var entries)) return;
         foreach (var entry in entries.EnumerateObject())
             try { read(entry.Name, entry.Value); }
-            catch (Exception e) when (e is InvalidOperationException or KeyNotFoundException or FormatException or IndexOutOfRangeException) { }
+            catch (Exception e) when (Unreadable(e)) { }
     }
+
+    static bool Unreadable(Exception e) => e is JsonException or InvalidOperationException or KeyNotFoundException or FormatException
+        or OverflowException or IndexOutOfRangeException or ArgumentException;
 
     static string Text(JsonElement entry, string name) => entry.GetProperty(name).GetString() ?? "";
 
@@ -106,10 +116,14 @@ sealed class ModdedMods
     static List<(string, int)> Weights(JsonElement entry, string name) =>
         entry.TryGetProperty(name, out var list) ? [.. list.EnumerateArray().Select(w => (w[0].GetString() ?? "", w[1].GetInt32()))] : [];
 
+    /// <summary>The highest value of <c>[id, min, max]</c>, or of <c>[id, value]</c>.</summary>
+    static int Top(JsonElement stat) => stat[Math.Max(1, stat.GetArrayLength() - 1)].GetInt32();
+
+    // Of a stat that a modifier has twice, the first roll counts for both.
     static Modifier ReadModifier(JsonElement own, string[]? values)
     {
-        var rolls = own.GetProperty("stats").EnumerateArray().Select(s => (Id: s[0].GetString() ?? "", Min: s[1].GetInt32(), Max: s[2].GetInt32())).ToArray();
-        return new((ushort)own.GetProperty("hash").GetInt32(), Text(own, "name"), own.GetProperty("domain").GetInt32(), own.GetProperty("type").GetInt32(),
+        var rolls = own.GetProperty("stats").EnumerateArray().Select(s => (Id: s[0].GetString() ?? "", Min: s[1].GetInt32(), Max: Top(s))).ToArray();
+        return new(own.GetProperty("hash").GetUInt16(), Text(own, "name"), own.GetProperty("domain").GetInt32(), own.GetProperty("type").GetInt32(),
             own.GetProperty("level").GetInt32(), values ?? rolls.Select(r => r.Id).ToArray(),
             rolls.GroupBy(r => r.Id).ToDictionary(r => r.Key, r => (r.First().Min, r.First().Max)), Text(own, "group"),
             Weights(own, "weights"), Weights(own, "multipliers"), Texts(own, "tags").ToHashSet());
@@ -117,11 +131,11 @@ sealed class ModdedMods
 
     static Unique ReadUnique(JsonElement own)
     {
-        var tops = new Dictionary<(string, string), int>();
+        var tops = new Dictionary<(string Mod, string Stat), int>(TopKeys);
         string[] Ids(JsonElement mods) => [.. mods.EnumerateArray().Select(mod =>
         {
             string id = Text(mod, "id");
-            foreach (var stat in mod.GetProperty("stats").EnumerateArray()) tops[(id, stat[0].GetString() ?? "")] = stat[2].GetInt32();
+            foreach (var stat in mod.GetProperty("stats").EnumerateArray()) tops[(id, stat[0].GetString() ?? "")] = Top(stat);
             return id;
         })];
         List<string> implicits = [.. Ids(own.GetProperty("implicits"))], mods = [.. Ids(own.GetProperty("mods"))];
@@ -139,15 +153,14 @@ sealed class ModdedMods
             foreach (var one in others.EnumerateArray())
             {
                 string on = one.TryGetProperty("base", out var moved) && moved.ValueKind == JsonValueKind.String ? moved.GetString()! : Text(own, "base");
-                bool baseImplicits = one.TryGetProperty("implicits", out var its);
-                if (baseImplicits) Ids(its);
-                variants.Add(new(on, Ids(one.GetProperty("mods")), baseImplicits));
+                variants.Add(new(on, Ids(one.GetProperty("mods")), one.TryGetProperty("implicits", out var its) ? Ids(its) : null));
             }
         return new(Text(own, "name"), Text(own, "base"), [.. implicits], [.. mods], own.TryGetProperty("corrupted", out var corrupted) && corrupted.GetBoolean(), tops, variants);
     }
 
     static BaseItem ReadBase(JsonElement own)
     {
+        if (string.IsNullOrWhiteSpace(Text(own, "name"))) throw new FormatException("a base item needs a name");
         ItemCatalog.BaseDefences? defences = null;
         if (own.TryGetProperty("armour", out var armour))
         {
@@ -197,11 +210,14 @@ sealed class ModdedMods
             using var document = JsonDocument.Parse(File.ReadAllBytes(file.FullName));
             read(document.RootElement);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException || Unreadable(e)) { }
     }
 
     /// <summary>The modifier for evryBuild to word: <c>{modded:Id;stat=value;stat=value}</c>. Null: it is the game's own.
-    /// A stat after "-" is the size of a buff, which says nothing about who wears the item.</summary>
-    public string? Line(string id, IReadOnlyList<int> values) => !_stats.TryGetValue(id, out var named) ? null
-        : $"{{modded:{id}{string.Concat(named.Take(values.Count).Select((s, i) => s.StartsWith('-') ? "" : $";{s}={values[i].ToString(CultureInfo.InvariantCulture)}"))}}}";
+    /// A stat after "-" is the size of a buff, which says nothing about who wears the item. A name with one of the marks this
+    /// is written with can't be told.</summary>
+    public string? Line(string id, IReadOnlyList<int> values) => !Plain(id) || !_stats.TryGetValue(id, out var named) ? null
+        : $"{{modded:{id}{string.Concat(named.Take(values.Count).Select((s, i) => s.StartsWith('-') || !Plain(s) ? "" : $";{s}={values[i].ToString(CultureInfo.InvariantCulture)}"))}}}";
+
+    static bool Plain(string name) => name.Length > 0 && !name.Any(c => c is ';' or '=' or '{' or '}' || char.IsControl(c));
 }

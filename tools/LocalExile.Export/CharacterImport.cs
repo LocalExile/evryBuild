@@ -361,7 +361,7 @@ static class CharacterImport
             }
             string? template = text.Render(mod, values)?.FirstOrDefault(l => l.StartsWith("Allocates ", StringComparison.Ordinal));
             return [template is null ? "Allocates " + passive
-                : System.Text.RegularExpressions.Regex.Replace(template, @"^Allocates [+-]?\d+", "Allocates " + passive)];
+                : System.Text.RegularExpressions.Regex.Replace(template, @"^Allocates [+-]?\d+", _ => "Allocates " + passive)];
         }
 
         static JsonObject Property(string name, string value) =>
@@ -712,7 +712,7 @@ static class CharacterImport
             Get(item, "Links") is { ValueKind: JsonValueKind.Array } links ? [.. links.EnumerateArray().Select(l => (byte)l.GetInt32())] : [],
             mods, socketed, (ushort)Number(item, "Visual"),
             Get(item, "AlternateQualityType") is { ValueKind: JsonValueKind.Number } aq && aq.TryGetInt64(out long aqv) && aqv is >= 0 and <= byte.MaxValue ? (byte)aqv : null,
-            Get(item, "CustomName") is { ValueKind: JsonValueKind.String } custom ? custom.GetString() : null);
+            Get(item, "CustomName") is { ValueKind: JsonValueKind.String } custom ? new string([.. custom.GetString()!.Where(c => !char.IsControl(c))]) : null);
     }
 
     // ---- Small readers ----

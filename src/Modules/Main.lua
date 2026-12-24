@@ -146,8 +146,15 @@ function main:Init()
 	self.rareDB = { list = {}, loading = true }
 
 	local function loadItemDBs()
-		for type, typeList in pairsYield(data.uniques) do
-			for _, raw in pairs(typeList) do
+		-- In the same order each time, with what a server's mods added last: of several with one title the last is the one found by it.
+		local types = { }
+		for type in pairs(data.uniques) do t_insert(types, type) end
+		table.sort(types, function(a, b)
+			if (a == "modded") ~= (b == "modded") then return b == "modded" end
+			return a < b
+		end)
+		for _, type in pairsYield(types) do
+			for _, raw in pairsSortByKey(data.uniques[type]) do
 				-- A value a server's mod gave can be one no item can have.
 				local ok, newItem = pcall(function() return new("Item"):Item(raw, "UNIQUE", true) end)
 				if not ok then

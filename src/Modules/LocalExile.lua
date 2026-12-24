@@ -367,8 +367,8 @@ function M.ApplyImport(tab, character, options)
     local unplaced={}
     if options.tree and type(character.jewels)=="table" then
         for _,jewel in ipairs(character.jewels) do
-            if jewel.inventoryId=="PassiveJewels" and not tab.build.latestTree.jewelSlots[jewel.x+1] then
-                unplaced[#unplaced+1]=jewel.name~="" and jewel.name or jewel.typeLine
+            if jewel.inventoryId=="PassiveJewels" and not tab:JewelSocketOf(jewel) then
+                unplaced[#unplaced+1]=trim(jewel.name)~="" and jewel.name or jewel.typeLine or "a jewel"
             end
         end
     end

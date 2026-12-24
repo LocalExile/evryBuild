@@ -197,7 +197,22 @@ local function applySpecial(val, spec)
 	elseif spec.k == "plus_two_hundred" then
 		val[spec.v].min = val[spec.v].min + 200
 		val[spec.v].max = val[spec.v].max + 200
-	elseif spec.k == "reminderstring" or spec.k == "canonical_line" or spec.k == "passive_hash" or spec.k == "old_leech_percent" or spec.k == "old_leech_permyriad" or spec.k == "canonical_stat" or spec.k == "_stat" then
+	elseif spec.k == "passive_hash" then
+		-- Saved as a signed 16-bit number
+		if val[spec.v].min < 0 then
+			val[spec.v].min = val[spec.v].min + 65536
+			val[spec.v].max = val[spec.v].max + 65536
+		end
+	elseif spec.k == "old_leech_percent" then
+		-- What leech from before it was made a fifth now gives: 300 of the permyriad ones is 0.6%, as on Belt of the Deceiver
+		val[spec.v].min = val[spec.v].min / 5
+		val[spec.v].max = val[spec.v].max / 5
+		val[spec.v].fmt = "g"
+	elseif spec.k == "old_leech_permyriad" then
+		val[spec.v].min = val[spec.v].min / 500
+		val[spec.v].max = val[spec.v].max / 500
+		val[spec.v].fmt = "g"
+	elseif spec.k == "reminderstring" or spec.k == "canonical_line" or spec.k == "canonical_stat" or spec.k == "_stat" then
 	elseif spec.k == "display_indexable_non_active_support" then
 		local gem = indexableNonActiveSupports[val[spec.v].min]
 		local gemText = gem and gem.baseItemName and gem.baseItemName:gsub(" Support", "") or ""

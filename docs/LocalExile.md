@@ -158,7 +158,8 @@ are not imported.
 ## Modded servers: version 3.29 Modded
 
 When mods change your server's game data, evryBuild can use the changed data. Install the server mod **evryBuild Sync** in
-Waypoint and start LocalExile once. It writes what differs from the game to `mods/evrybuildsync` in the server's data folder.
+Waypoint (it is published once a release of evryBuild has this version) and start LocalExile once. It writes what differs from
+the game to `mods/evrybuildsync` in the server's data folder.
 evryBuild reads it at the start, from the data folder of the database last used in its LocalExile dialogs. The first time,
 choose the database in **Import from LocalExile** with **Browse...** and restart evryBuild.
 
@@ -202,9 +203,11 @@ the game's own tree: it also skips those a mod added, and those that are only co
 evryBuild says when there are other changes than those it uses: save the build and restart it. To stop using them, remove the
 server mod, delete `mods/evrybuildsync` in the data folder if it is still there, and restart evryBuild.
 
-To use another file, set the environment variable `EVRYBUILD_MODDED` to its path; one that doesn't exist turns this off.
-**Import from LocalExile** still names items and classes as in the data folder, and leaves out items on base items that only the
-server has.
+To use another file for planning, set the environment variable `EVRYBUILD_MODDED` to its path; one that doesn't exist turns the
+version off. It is for the planner alone: **Import**, **Export** and **Send** always go by the data folder of the chosen database, as the
+character there is that server's.
+
+**Import from LocalExile** names items and classes as in the data folder, and leaves out items on base items that only the server has.
 
 ## Troubleshooting
 

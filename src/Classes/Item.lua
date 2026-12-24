@@ -2108,8 +2108,8 @@ function ItemClass:Craft()
 					if statOrder[order] then
 						-- Combine stats
 						local start = 1
-						statOrder[order].line = statOrder[order].line:gsub("%d+[%d%.]*", function(num)
-							local s, e, other = line:find("(%d+[%d%.]*)", start)
+						statOrder[order].line = statOrder[order].line:gsub("%d+%.?%d*", function(num)
+							local s, e, other = line:find("(%d+%.?%d*)", start)
 							if not s then return end
 							start = e + 1
 							-- A full stop after a number is not a part of it.

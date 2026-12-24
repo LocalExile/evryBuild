@@ -125,7 +125,7 @@ static class ItemSend
         var explicits = unique.Mods.Select(mods.ById).OfType<ModCatalog.Mod>().Select(m => Resolve(m, ModSection.Explicit)).ToList();
         warnings.RemoveAll(w => w.StartsWith("Skipped modifier", StringComparison.Ordinal));
         int unknown = unique.Mods.Concat(unique.Implicits ?? []).Count(id => mods.ById(id) is null);
-        if (unknown > 0) warnings.Add($"Skipped {unknown} modifier(s) of {unique.Name} that this client's data doesn't have.");
+        if (unknown > 0) warnings.Add($"Skipped modifiers of {unique.Name}: this client's data doesn't have {unknown} of them.");
         if (filled > 0) warnings.Add($"{filled} modifier(s) use the top of their roll from the server's unique catalogue; PoB's text could not identify them.");
         return item with
         {

@@ -270,6 +270,7 @@ local function doActorAttribsConditions(env, actor)
 		if actor.mainSkill.skillFlags.totem then
 			condList["HaveTotem"] = true
 			condList["SummonedTotemRecently"] = true
+			condList["SummonedTotemInPast8Sec"] = true
 			if actor.mainSkill.skillFlags.hit then
 				condList["TotemsHitRecently"] = true
 				if actor.mainSkill.skillFlags.spell then

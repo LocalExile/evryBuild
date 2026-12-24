@@ -72,6 +72,55 @@ public sealed class ModdedModsTests : IDisposable
         Assert.Equal([new("armour", 1, 2, Local: true)], rows[2].Stats);
     }
 
+    ModdedMods Changed(string changed)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(_root, "mods", "evrybuildsync")).FullName;
+        File.WriteAllText(Path.Combine(folder, "modded.json"), "{\"format\":1,\"changed\":" + changed + "}");
+        return ModdedMods.Load(_root);
+    }
+
+    [Theory]
+    [InlineData(";")]
+    [InlineData("=")]
+    [InlineData("{")]
+    [InlineData("}")]
+    [InlineData("\n")]
+    public void LeavesOutWhatTheTextOfAModifierCannotHold(string mark)
+    {
+        var mods = Load(System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string[]>
+        {
+            [$"My{mark}Ring"] = ["life"], ["MyRing"] = ["life", $"a{mark}b", "fire_damage_+%"],
+        }));
+        Assert.Null(mods.Line($"My{mark}Ring", [1]));
+        Assert.Equal("{modded:MyRing;life=1;fire_damage_+%=5}", mods.Line("MyRing", [1, 2, 5]));
+    }
+
+    [Theory]
+    [InlineData("70000")]
+    [InlineData("-1")]
+    [InlineData("99999999999")]
+    public void AModifierWhoseHashNoItemCanHaveIsLeftOut(string hash)
+    {
+        string Entry(string own) => """{"hash":HASH,"name":"","domain":1,"type":1,"level":1,"group":"","stats":[["life",5]]}""".Replace("HASH", own);
+        var modded = Changed("{\"modifiers\":{\"Bad\":" + Entry(hash) + ",\"Good\":" + Entry("65535") + "}}");
+        Assert.Equal(["Good"], modded.Modifiers.Keys);
+        Assert.Equal((5, 5), modded.Modifiers["Good"].Rolls["life"]);
+    }
+
+    [Fact]
+    public void ABaseWithoutANameIsLeftOut()
+    {
+        var modded = Changed("""{"bases":{"A":{"name":" ","tags":[],"implicits":[]},"B":{"name":"B","tags":[],"implicits":[]}}}""");
+        Assert.Equal(["B"], modded.Bases.Keys);
+    }
+
+    [Fact]
+    public void AUniqueWithADamagedStatDoesNotTakeTheOthersAlong()
+    {
+        var modded = Changed("""{"uniques":{"A":{"name":"A","base":"Ring","implicits":[],"mods":[{"id":"M","stats":[["life"]]}]},"B":{"name":"B","base":"Ring","implicits":[],"mods":[{"id":"M","stats":[["life",3]]}]}}}""");
+        Assert.Equal(3, Assert.Single(modded.Uniques).Tops[("m", "life")]);
+    }
+
     [Fact]
     public void NoFileChangesNothing() => Assert.Null(ModdedMods.Load(Path.Combine(_root, "none")).Line("MyRing", [5]));
 }

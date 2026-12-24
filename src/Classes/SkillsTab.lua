@@ -1232,7 +1232,9 @@ end
 
 function SkillsTabClass:SetGemRequirements(gemInstance)
 	local grantedEffect = gemInstance.grantedEffect or gemInstance.gemData.grantedEffect
-	gemInstance.reqLevel = grantedEffect.levels[gemInstance.level].levelRequirement
+	local level = grantedEffect.levels[gemInstance.level]
+	if not level then return end
+	gemInstance.reqLevel = level.levelRequirement
 	gemInstance.reqStr = calcLib.getGemStatRequirement(gemInstance.reqLevel, grantedEffect.support, gemInstance.gemData.reqStr)
 	gemInstance.reqDex = calcLib.getGemStatRequirement(gemInstance.reqLevel, grantedEffect.support, gemInstance.gemData.reqDex)
 	gemInstance.reqInt = calcLib.getGemStatRequirement(gemInstance.reqLevel, grantedEffect.support, gemInstance.gemData.reqInt)

@@ -292,14 +292,14 @@ class ItemSendTests(ExportBase):
         self.table('Tags',[{'Id':'default'}])
         def choose(variant): return ('Rarity: MAGIC\nIron Ring\nItem Level: 90\nVariant: A\nVariant: B\n'
             f'Selected Variant Group: 1={variant}\n{{group:1}}{{variant:1}}Iron Ring\n{{group:1}}{{variant:2}}Iron Ring\nImplicits: 0\n'
-            '{group:1}{variant:1}+12 to maximum Life\n{variant:2}{group:1}+17 to maximum Life\n{group:2}{variant:1,2}+15 to maximum Life')
+            '{group:1}{variant:1}+12 to maximum Life\n{variant:2}{group:1}+17 to maximum Life\n{group:2}{variant:1,2}+15 to maximum Life\n{variant:1,2}+16 to maximum Life')
         for variant,value in ((1,12),(2,17)):
             preview=self.send(item=choose(variant)); self.assertTrue(preview['ok'],preview)
             skipped=[w for w in preview['warnings'] if 'Skipped' in w]; self.assertFalse([w for w in skipped if 'Iron Ring\'' in w],skipped)
             self.character(f'Choice{variant}'); preview=self.send(name=f'Choice{variant}',item=choose(variant))
             sent=self.send('item-send',name=f'Choice{variant}',item=choose(variant),previewKey=preview['previewKey']); self.assertTrue(sent['ok'],sent)
             placed=json.dumps(self.saved(f'Choice{variant}')['Inventories'])
-            for other in (12,17,15): (self.assertIn if other==value else self.assertNotIn)(f'[{other}]',placed)
+            for other in (12,17,15,16): (self.assertIn if other==value else self.assertNotIn)(f'[{other}]',placed)
 
     def test_preview_is_read_only_and_finds_a_free_cell(self):
         before=self.state(); digest=hashlib.sha256(self.database.read_bytes()).hexdigest()
@@ -395,13 +395,14 @@ class ItemSendTests(ExportBase):
             'mods':[{'id':'Life','stats':[['base_maximum_life',900,1000]]},{'id':'OnlyTheServers','stats':[]}],
             'groups':[{'count':1,'options':[{'id':'Speed','stats':[['speed',5,7]]}]},{'count':1,'options':[{'id':'NoSockets','stats':[]},{'id':'Life','stats':[]}]}]}}}}))
         mods,warnings=sent('After')
-        self.assertEqual([('Life',[1000]),('Speed',[7])],mods); self.assertTrue(any('Skipped 1 modifier' in w for w in warnings),warnings)
+        self.character('Checked'); self.assertTrue(self.send(name='Checked',item='Rarity: UNIQUE\nFixture\nIron Ring')['incompleteUnique'])
+        self.assertEqual([('Life',[1000]),('Speed',[7])],mods); self.assertTrue(any("doesn't have 1 of them" in w for w in warnings),warnings)
 
     def test_a_chosen_modifier_is_taken_by_its_id_or_named_as_left_out(self):
         self.test_a_unique_a_mod_changed_has_the_servers_modifiers()
         item='Rarity: UNIQUE\nFixture\nIron Ring\nVariant: A\nVariant: B\nSelected Variant Group: 1=2\nImplicits: 0\n{variant:1}{group:1}Other\n{variant:2}{group:1}%s'
         self.character('Chosen')
-        preview=self.send(name='Chosen',item=item%'Has an effect of its own (NoSockets)'); self.assertFalse(preview['incompleteUnique'],preview)
+        preview=self.send(name='Chosen',item=item%'Has an effect of its own (NoSockets)'); self.assertFalse(any('chosen' in w for w in preview['warnings']),preview)
         self.assertTrue(self.send('item-send',name='Chosen',item=item%'Has an effect of its own (NoSockets)',previewKey=preview['previewKey'])['ok'])
         self.assertEqual(['Life','Speed','NoSockets'],[m['Id'] for m in self.saved('Chosen')['Inventories']['0'][-1]['Item']['Mods']])
         preview=self.send(name='Chosen',item=item%'Nobody knows this'); self.assertTrue(preview['incompleteUnique'],preview)
@@ -410,7 +411,12 @@ class ItemSendTests(ExportBase):
     def test_a_base_a_mod_renamed(self):
         folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
         (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{'bases':{'Metadata/Items/IronRing':{'name':'Forged Ring','tags':[],'implicits':[]}}}}))
-        for name in ('Iron Ring','Forged Ring'): self.assertTrue(self.send(item=f'Rarity: NORMAL\n{name}')['ok'],name)
+        for name in ('Iron Ring','Forged Ring'):
+            self.assertTrue(self.send(item=f'Rarity: NORMAL\n{name}')['ok'],name)
+            self.assertTrue(self.send(item=f'Rarity: MAGIC\nHale {name} of Tests')['ok'],name)
+        # The line of a variant's base, by either name and in any case, is no modifier.
+        variant='Rarity: MAGIC\nIron Ring\nVariant: A\nSelected Variant: 1\n{variant:1}%s\nImplicits: 0'
+        for name in ('iron ring','FORGED RING'): self.assertFalse(any(name in w for w in self.send(item=variant%name)['warnings']),name)
         self.character('Renamed',save={'Inventories':{'7':[{'Id':1,'X':0,'Y':0,'Item':{'Type':RING_HASH,'Rarity':0,'ItemLevel':80,'Mods':[]}}]}})
         reply=run_exporter(dict(operation='import',database=str(self.database),dataFolder=str(self.data),account='alice',league='Standard',name='Renamed'),self.gateway_env)[0]
         self.assertEqual(['Forged Ring'],[i['baseType'] for i in reply['character']['equipment']],reply)
@@ -418,7 +424,7 @@ class ItemSendTests(ExportBase):
     def test_import_takes_the_name_saved_with_a_unique(self):
         self.table('Words',[{'Text':'Fixture','HASH32':5,'Wordlist':6}])
         def named(**item): return {'Id':1,'X':0,'Y':0,'Item':{'Type':RING_HASH,'Rarity':3,'ItemLevel':80,'Mods':[],**item}}
-        for name,item,expected in (('Own',dict(Name=[99],CustomName='Own Thing'),'Own Thing'),('Game',dict(Name=[5],CustomName='Own Thing'),'Fixture')):
+        for name,item,expected in (('Own',dict(Name=[99],CustomName='Own Thing'),'Own Thing'),('Marks',dict(Name=[99],CustomName='Own\nThing\x07'),'OwnThing'),('Game',dict(Name=[5],CustomName='Own Thing'),'Fixture')):
             self.character(name,save={'Inventories':{'7':[named(**item)]}})
             reply=run_exporter(dict(operation='import',database=str(self.database),dataFolder=str(self.data),account='alice',league='Standard',name=name),self.gateway_env)[0]
             self.assertTrue(reply['ok'],reply); self.assertEqual([expected],[i['name'] for i in reply['character']['equipment']],reply)

@@ -315,7 +315,7 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 			}
 		end
 	end
-	if treeVersion == moddedData.version then
+	if treeVersion == moddedData.version and not moddedData.treeFailed then
 		moddedData:AddOldSprites(self)
 	end
 
