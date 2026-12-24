@@ -803,6 +803,20 @@ public sealed class SaveDatabaseTests : IDisposable
         Assert.Equal(JsonValueKind.String, explicitMod.ValueKind);
         Assert.Equal("+18 to Strength", explicitMod.GetString());
         Assert.Equal(["Allocates Whirling Barrier"], ringJson.GetProperty("enchantMods").EnumerateArray().Select(e => e.GetString()));
+
+        string Allocated(string value, string passives)
+        {
+            WithDb(charsPath, db => Exec(db, "UPDATE item_mods SET stat_values = $v WHERE mod = 'GrantedPassive'", ("$v", value)));
+            string folder = Directory.CreateDirectory(Path.Combine(_data, "mods", "evrybuildsync")).FullName;
+            File.WriteAllText(Path.Combine(folder, "modded.json"), $"{{\"format\":1,\"changed\":{{\"passives\":{{{passives}}}}}}}");
+            var own = RunRequest(new { operation = "import", database = charsPath, account = "alice", name = "EdgeChar" }, out _);
+            var item = own.GetProperty("character").GetProperty("equipment")[0];
+            return item.TryGetProperty("enchantMods", out var lines) && lines.GetArrayLength() > 0 ? lines[0].GetString()!
+                : string.Join("\n", own.GetProperty("warnings").EnumerateArray().Select(w => w.GetString()));
+        }
+        Assert.Equal("Allocates Whirling Wall", Allocated("[-22619]", "\"barrier\":{\"skill\":42917,\"name\":\"Whirling Wall\"}"));
+        Assert.Equal("Allocates Forged Heart", Allocated("[-3526]", "\"own\":{\"skill\":62010,\"name\":\"Forged Heart\"}"));
+        Assert.Contains("allocates passive 62010", Allocated("[-3526]", ""));
     }
 
     // ---------------------------------------------------------------- Item Preview, Copy Command & Item Send Tests

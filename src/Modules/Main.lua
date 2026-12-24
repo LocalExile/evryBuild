@@ -16,6 +16,10 @@ local m_pi = math.pi
 
 LoadModule("GameVersions")
 LoadModule("Modules/Common")
+moddedData = LoadModule("Modules/ModdedData")
+-- Not for the mod cache, which is for everyone.
+local regenerateModCache = launch.devMode and IsKeyDown("CTRL") or os.getenv("REGENERATE_MOD_CACHE") == "1"
+if not regenerateModCache then moddedData:Load() end
 LoadModule("Modules/CalcFormat")
 LoadModule("Modules/Data")
 LoadModule("Modules/ModTools")
@@ -108,7 +112,7 @@ function main:Init()
 	
 	if not SetDPIScaleOverridePercent then SetDPIScaleOverridePercent = function(scale) end end
 
-	if launch.devMode and IsKeyDown("CTRL") or os.getenv("REGENERATE_MOD_CACHE") == "1" then
+	if regenerateModCache then
 		-- If modLib.parseMod doesn't find a cache entry it generates it.
 		-- Not loading pre-generated cache causes it to be rebuilt
 		self.saveNewModCache = true
@@ -144,9 +148,15 @@ function main:Init()
 	local function loadItemDBs()
 		for type, typeList in pairsYield(data.uniques) do
 			for _, raw in pairs(typeList) do
-				local newItem = new("Item"):Item(raw, "UNIQUE", true)
-				if newItem.base then
-					self.uniqueDB.list[newItem.name] = newItem
+				-- A value a server's mod gave can be one no item can have.
+				local ok, newItem = pcall(function() return new("Item"):Item(raw, "UNIQUE", true) end)
+				if not ok then
+					ConPrintf("Unique left out: %s\n%s", newItem, raw)
+				elseif newItem.base then
+					local name = newItem.name
+					-- A changed one can stand beside evryBuild's own.
+					while moddedData.version and self.uniqueDB.list[name] do name = name.." " end
+					self.uniqueDB.list[name] = newItem
 					self.uniqueDB.byTitle[newItem.title:lower()] = newItem
 				elseif launch.devMode then
 					ConPrintf("Unique DB unrecognised item of type '%s':\n%s", type, raw)
@@ -191,7 +201,7 @@ function main:Init()
 					-- the trade hash field is split by stat descriptor, which
 					-- means we shouldn't have problems with long stats being
 					-- split
-					for _, line in pairs(mod.tradeHashes) do
+					for _, line in pairs(mod.tradeHashes or { }) do
 						local rangedLine = itemLib.applyRange(table.concat(line, " "), 0.5)
 						modLib.parseMod(rangedLine)
 					end
@@ -349,6 +359,14 @@ function main:LoadTree(treeVersion)
 	elseif isValueInTable(treeVersionList, treeVersion) then
 		data.setJewelRadiiGlobally(treeVersion)
 		--ConPrintf("[main:LoadTree] - Lazy Loading Tree " .. treeVersion)
+		if treeVersion == moddedData.version then
+			local ok, tree = pcall(function() return new("PassiveTree"):PassiveTree(treeVersion) end)
+			if ok then
+				self.tree[treeVersion] = tree
+				return tree
+			end
+			moddedData:GiveUpTree(tree)
+		end
 		self.tree[treeVersion] = new("PassiveTree"):PassiveTree(treeVersion)
 		return self.tree[treeVersion]
 	end
@@ -413,6 +431,18 @@ function main:OnFrame()
 			ToastNotification:Add("Update Available\nevryBuild " .. tostring(launch.updateAvailable.release) ..
 				" is available.\nClick Update Available to see what changed.")
 			self.updateAvailableShown = true
+		end
+	end
+
+	-- The server's mods, looked at every 10 seconds.
+	if moddedData.error and not self.moddedErrorShown then
+		ToastNotification:Add(moddedData.error)
+		self.moddedErrorShown = true
+	end
+	if GetTime() > (self.nextModdedCheck or 10000) then
+		self.nextModdedCheck = GetTime() + 10000
+		if moddedData:HasChanged() then
+			ToastNotification:Add("The mods of your LocalExile server have changed.\nSave your build and restart evryBuild to use the changes.")
 		end
 	end
 

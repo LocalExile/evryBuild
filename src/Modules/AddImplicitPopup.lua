@@ -107,9 +107,11 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 						elseif modA.statOrder[j] ~= modB.statOrder[j] then
 							return modA.statOrder[j] < modB.statOrder[j]
 						else
-							local modAVal = tonumber(a.defaultOrder:match("%d+$"))
-							local modBVal = tonumber(b.defaultOrder:match("%d+$"))
-							return modAVal < modBVal
+							-- The ids of a LocalExile server's mods can end without a number.
+							local modAVal = tonumber(a.defaultOrder:match("%d+$")) or 0
+							local modBVal = tonumber(b.defaultOrder:match("%d+$")) or 0
+							if modAVal ~= modBVal then return modAVal < modBVal end
+							return a.defaultOrder < b.defaultOrder
 						end
 					end
 					return modA.level > modB.level
@@ -122,7 +124,7 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 			for id, uniqueTitle in pairs(data.vestigialModMappings) do
 				local titleLower = uniqueTitle:lower()
 				local unique = main.uniqueDB.byTitle[titleLower]
-				if not unique
+				if not unique or not data.itemMods.Vestigial[id]
 					-- vestigial implicits can only end up on the same item type
 					or (unique.base.type ~= displayItem.type)
 					-- avoid adding the item's own mods as vestigial

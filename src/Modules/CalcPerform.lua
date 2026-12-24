@@ -517,28 +517,29 @@ local function doActorAttribsConditions(env, actor)
 	if not modDB:Flag(nil, "NoAttributeBonuses") then
 		if not modDB:Flag(nil, "NoStrengthAttributeBonuses") then
 			if not modDB:Flag(nil, "NoStrBonusToLife") then
-				modDB:NewMod("Life", "BASE", m_floor(output.Str / 2), "Strength")
+				modDB:NewMod("Life", "BASE", moddedData:AttributeGain(env, actor, "strength", "life", output.Str), "Strength")
 			end
 			local strDmgBonusRatioOverride = modDB:Sum("BASE", nil, "StrDmgBonusRatioOverride")
 			if strDmgBonusRatioOverride > 0 then
 				actor.strDmgBonus = m_floor((output.Str + modDB:Sum("BASE", nil, "DexIntToMeleeBonus")) * strDmgBonusRatioOverride)
 			else
-				actor.strDmgBonus = m_floor((output.Str + modDB:Sum("BASE", nil, "DexIntToMeleeBonus")) / 5)
+				actor.strDmgBonus = moddedData:AttributeGain(env, actor, "strength", "melee_physical_damage", output.Str + modDB:Sum("BASE", nil, "DexIntToMeleeBonus"))
 			end
 			modDB:NewMod("PhysicalDamage", "INC", actor.strDmgBonus, "Strength", ModFlag.Melee)
 		end
 		if not modDB:Flag(nil, "NoDexterityAttributeBonuses") then
-			modDB:NewMod("Accuracy", "BASE", output.Dex * (modDB:Override(nil, "DexAccBonusOverride") or data.misc.AccuracyPerDexBase), "Dexterity")
+			local accuracyOverride = modDB:Override(nil, "DexAccBonusOverride")
+			modDB:NewMod("Accuracy", "BASE", accuracyOverride and output.Dex * accuracyOverride or moddedData:AttributeGain(env, actor, "dexterity", "accuracy", output.Dex), "Dexterity")
 			if not modDB:Flag(nil, "NoDexBonusToEvasion") then
-				modDB:NewMod("Evasion", "INC", m_floor(output.Dex / 5), "Dexterity")
+				modDB:NewMod("Evasion", "INC", moddedData:AttributeGain(env, actor, "dexterity", "evasion", output.Dex), "Dexterity")
 			end
 		end
 		if not modDB:Flag(nil, "NoIntelligenceAttributeBonuses") then
 			if not modDB:Flag(nil, "NoIntBonusToMana") then
-				modDB:NewMod("Mana", "BASE", m_floor(output.Int / 2), "Intelligence")
+				modDB:NewMod("Mana", "BASE", moddedData:AttributeGain(env, actor, "intelligence", "mana", output.Int), "Intelligence")
 			end
 			if not modDB:Flag(nil, "NoIntBonusToES") then
-				modDB:NewMod("EnergyShield", "INC", m_floor(output.Int / 10), "Intelligence")
+				modDB:NewMod("EnergyShield", "INC", moddedData:AttributeGain(env, actor, "intelligence", "energy_shield", output.Int), "Intelligence")
 			end
 		end
 	end
@@ -1173,7 +1174,8 @@ local function initMinionModDB(env, activeSkill, output)
 	minion.modDB:NewMod("Armour", "BASE", round(env.data.monsterArmourTable[minion.level] * (minion.minionData.armour or 1)), "Base")
 	minion.modDB:NewMod("Evasion", "BASE", round(env.data.monsterEvasionTable[minion.level] * (minion.minionData.evasion or 1)), "Base")
 	if modDB:Flag(nil, "MinionAccuracyEqualsAccuracy") then
-		minion.modDB:NewMod("Accuracy", "BASE", calcLib.val(modDB, "Accuracy") + calcLib.val(modDB, "Dex") * (modDB:Override(nil, "DexAccBonusOverride") or data.misc.AccuracyPerDexBase), "Player")
+		local accuracyRate = moddedData:AttributeRate(env, env.player, "dexterity", "accuracy")
+		minion.modDB:NewMod("Accuracy", "BASE", calcLib.val(modDB, "Accuracy") + calcLib.val(modDB, "Dex") * (modDB:Override(nil, "DexAccBonusOverride") or accuracyRate[1] / accuracyRate[2]), "Player")
 	else
 		minion.modDB:NewMod("CannotBeEvaded", "FLAG", 1, "Minion Attacks always hit")
 	end

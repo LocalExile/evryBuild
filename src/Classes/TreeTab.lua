@@ -327,7 +327,7 @@ function TreeTabClass:TreeTab(build)
 		return self.showConvert
 	end
 	local function getLatestTreeVersion()
-		return latestTreeVersion .. (self.specList[self.activeSpec].treeVersion:match("^" .. latestTreeVersion .. "(.*)") or "")
+		return moddedData.LatestLike(self.specList[self.activeSpec].treeVersion)
 	end
 	local function buildConvertButtonLabel()
 		return colorCodes.POSITIVE.."Convert to "..treeVersions[getLatestTreeVersion()].display
@@ -496,8 +496,24 @@ function TreeTabClass:GetSpecList()
 	return newSpecList
 end
 
+---The names of the trees as loadouts, which are found by them. A tree of the bundled version is only told apart from one with
+---the server's changes when both have the name: a build made without them keeps its loadouts.
+function TreeTabClass:GetLoadoutNames()
+	local names = self:GetSpecList()
+	local latest = { }
+	for _, spec in ipairs(self.specList) do
+		if spec.treeVersion == latestTreeVersion then latest[spec.title or "Default"] = true end
+	end
+	for i, spec in ipairs(self.specList) do
+		local title = spec.title or "Default"
+		if spec.treeVersion == baseTreeVersion and not latest[title] then names[i] = title end
+	end
+	return names
+end
+
 function TreeTabClass:Load(xml, dbFileName)
 	self.specList = { }
+	local told = false
 	if xml.elem == "Spec" then
 		-- Import single spec from old build
 		self.specList[1] = new("PassiveSpec"):PassiveSpec(self.build, defaultTreeVersion)
@@ -509,6 +525,12 @@ function TreeTabClass:Load(xml, dbFileName)
 	for _, node in pairs(xml) do
 		if type(node) == "table" then
 			if node.elem == "Spec" then
+				local available = moddedData.Available(node.attrib.treeVersion)
+				if available ~= node.attrib.treeVersion and treeVersions[available] and not told then
+					told = true
+					main:OpenMessagePopup("Modded Passive Tree", "This build was saved with the passive tree of a modded server, whose changes evryBuild doesn't have now.\nIts tree is opened as "..treeVersions[available].display..", so an ascendancy or passives of a mod can be others.\nSaving the build keeps it that way.")
+				end
+				node.attrib.treeVersion = available
 				if node.attrib.treeVersion and not treeVersions[node.attrib.treeVersion] then
 					main:OpenMessagePopup("Unknown Passive Tree Version", "The build you are trying to load uses an unrecognised version of the passive skill tree.\nYou may need to update the program before loading this build.")
 					return true
@@ -569,7 +591,7 @@ function TreeTabClass:SetActiveSpec(specId)
 			end
 		end
 	end
-	self.showConvert = not curSpec.treeVersion:match("^" .. latestTreeVersion)
+	self.showConvert = not moddedData.IsLatest(curSpec.treeVersion)
 	if self.build.itemsTab.itemOrderList[1] then
 		-- Update item slots if items have been loaded already
 		self.build.itemsTab:PopulateSlots()
@@ -591,10 +613,10 @@ function TreeTabClass:SetCompareSpec(specId)
 end
 
 function TreeTabClass:ConvertToVersion(version, remove, success, ignoreTreeSubType)
-	local treeSubTypeCapture = self.build.spec.treeVersion:match("(_%l+_?%l*)")
+	local treeSubTypeCapture = moddedData.BaseVersion(self.build.spec.treeVersion):match("(_%l+_?%l*)")
 	if not ignoreTreeSubType and treeSubTypeCapture and not version:match(treeSubTypeCapture) then
-		if isValueInTable(treeVersionList, version..treeSubTypeCapture) then
-			version = version..treeSubTypeCapture
+		if isValueInTable(treeVersionList, moddedData.BaseVersion(version)..treeSubTypeCapture) then
+			version = moddedData.BaseVersion(version)..treeSubTypeCapture
 		end
 	end
 	local newSpec = new("PassiveSpec"):PassiveSpec(self.build, version)
@@ -696,6 +718,7 @@ function TreeTabClass:OpenImportPopup()
 			controls.msg.label = "^1"..newTreeVersion_or_errMsg
 			return
 		end
+		if newTreeVersion_or_errMsg == baseTreeVersion then newTreeVersion_or_errMsg = latestTreeVersion end
 
 		-- 20230908. We always create a new Spec()
 		local newSpec = new("PassiveSpec"):PassiveSpec(self.build, newTreeVersion_or_errMsg)
@@ -737,12 +760,14 @@ function TreeTabClass:OpenImportPopup()
 			local newTreeVersionNum = tonumber(string.format("%d.%02d", major, minor))
 			if newTreeVersionNum >= treeVersions[defaultTreeVersion].num and newTreeVersionNum <= treeVersions[latestTreeVersion].num then
 				-- no leading 0 here
-				return string.format("%s_%s", major, minor) .. (alternateType and ("_" .. alternateType:gsub("-", "_")) or "")
+				local version = string.format("%s_%s", major, minor) .. (alternateType and ("_" .. alternateType:gsub("-", "_")) or "")
+				-- A link doesn't say whether the tree is one with the changes of a server's mods.
+				return version == baseTreeVersion and latestTreeVersion or version
 			else
 				print(string.format("Version '%d_%02d' is out of bounds", major, minor))
 			end
 		end
-		return latestTreeVersion .. (alternateType and ("_" .. alternateType:gsub("-", "_")) or "")
+		return alternateType and baseTreeVersion .. "_" .. alternateType:gsub("-", "_") or latestTreeVersion
 	end
 
 	controls.nameLabel = new("LabelControl"):LabelControl(nil, {-180, 20, 0, 16}, "Enter name for this passive tree:")

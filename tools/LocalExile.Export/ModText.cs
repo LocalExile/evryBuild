@@ -54,19 +54,22 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
     static IEnumerable<double> Values(string line) => Number.Matches(line).Select(m => Parse(m.Value));
 
     /// <summary>The best modifiers for these lines. Each line is used at most once; a line no modifier fits is left out.</summary>
-    public IReadOnlyList<Found> Resolve(IReadOnlyList<Line> lines, ItemCatalog.BaseType type, Item item, ModCatalog mods)
+    public IReadOnlyList<Found> Resolve(IReadOnlyList<Line> lines, ItemCatalog.BaseType type, Item item, ModCatalog mods, ModdedMods? modded = null,
+        IReadOnlySet<string>? own = null)
     {
         var candidates = new List<Candidate>();
         var seen = new HashSet<(string, ModSection)>();
         foreach (var line in lines)
             foreach (var entry in byWording.Value[Wording(line.Text)])
-                if (seen.Add((entry.Id, line.Section)) && mods.ById(entry.Id) is { } mod && Match(entry, mod, line.Section, lines) is { } candidate)
+                if (seen.Add((entry.Id, line.Section)) && mods.ById(entry.Id) is { } mod && modded?.Keeps(mod) != false && Match(entry, mod, line.Section, lines) is { } candidate)
                     candidates.Add(candidate);
         var used = new HashSet<int>();
         var result = new List<Found>();
         // What a modifier does outranks how well its roll fits: "+397 to Armour" on a body armour is the item's own armour
         // even when a catalyst lifts it past every local roll, and an in-range global armour stat would be a different item.
-        foreach (var candidate in candidates.OrderByDescending(c => DomainFit(c.Mod, type)).ThenByDescending(c => LocalFit(c.Mod, type))
+        // Before all of that come the modifiers a unique is known to have: two of its lines can read as a hybrid of the game.
+        foreach (var candidate in candidates.OrderByDescending(c => own?.Contains(c.Mod.Id) == true)
+            .ThenByDescending(c => DomainFit(c.Mod, type)).ThenByDescending(c => LocalFit(c.Mod, type))
             .ThenByDescending(c => SectionFits(c.Mod, c.Section, item))
             .ThenBy(c => c.Outside).ThenByDescending(c => c.Lines.Length).ThenBy(c => c.Distance)
             .ThenBy(c => c.Mod.Stats.Sum(s => (long)Math.Abs(s.Max - s.Min)))
@@ -143,6 +146,19 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
             if (token < 0) return null;
             double share = (numbers[token] - tokens[token].Low) / (tokens[token].High - tokens[token].Low);
             values[s] = Whole(stat.Min + (stat.Max - stat.Min) * share); free.Remove(token);
+        }
+        // A fixed number that is not the game's: a catalyst or a server's mod raised it.
+        for (int s = 0; s < values.Length; s++)
+        {
+            var stat = mod.Stats[s];
+            if (values[s] is not null || stat.Min == 0) continue;
+            foreach (int sign in new[] { 1, -1 })
+            {
+                int token = free.FirstOrDefault(i => tokens[i].Low == tokens[i].High && Math.Abs(sign * tokens[i].Low - stat.Min) < 1e-6, -1);
+                if (token < 0) continue;
+                values[s] = Whole(sign * numbers[token]); free.Remove(token);
+                break;
+            }
         }
         for (int s = 0; s < values.Length; s++) values[s] ??= mod.Stats[s].Min;
         return [.. values.Select(v => v!.Value)];

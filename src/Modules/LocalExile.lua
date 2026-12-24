@@ -49,6 +49,14 @@ function M.SavePreferences(path, preferences)
 	if old then os.remove(backup) end
 	return true
 end
+-- The database is remembered once it was read: what the server's mods changed is looked for beside it.
+local function keepDatabase(path, controls)
+	local database, dataFolder = trim(controls.database.buf), trim(controls.dataFolder.buf)
+	local preferences = M.ReadPreferences(path)
+	if database == preferences.database and dataFolder == preferences.dataFolder then return end
+	preferences.database, preferences.dataFolder = database, dataFolder
+	M.SavePreferences(path, preferences)
+end
 
 local function display(value) return tostring(value or ""):gsub("%c", " "):gsub("%^", "") end
 M.WorkerScript = [[
@@ -169,6 +177,7 @@ function M.OpenItem(tab)
             busy=false; if closed then return end
             if err then result(err); return end
             if reply.dataFolder then controls.dataFolder:SetText(reply.dataFolder) end
+            keepDatabase(path,controls)
             local accounts=reply.accounts or {}
             local selected=trim(controls.account.buf):lower()
             local matched
@@ -251,6 +260,7 @@ function M.Open(tab)
             busy=false; if closed then return end
             if err then result(err); return end
             if reply.dataFolder then controls.dataFolder:SetText(reply.dataFolder) end
+            keepDatabase(path,controls)
             local accounts=reply.accounts or {}
             local selected=trim(controls.account.buf):lower()
             local matched
@@ -300,17 +310,48 @@ function M.Open(tab)
 end
 -- Character import: the exporter reads the save read-only and answers with the character JSON PoB imports from the
 -- official site, so ImportTab's own importers place the items, gems, jewels and passives.
-function M.DescribeImport(reply, skippedTattoos)
+function M.DescribeImport(reply, skippedTattoos, unplacedJewels)
     local s=reply.summary or {}
     local lines={string.format("Imported %s: %s level %s (%s)",display(s.name),display(s.class),display(s.level),display(s.league)),
         string.format("%s items, %s gems, %s tree jewels, %s passives",display(s.items),display(s.gems),display(s.jewels),display(s.passives))}
     for _,name in ipairs(skippedTattoos or {}) do lines[#lines+1]="- PoB does not know the tattoo "..display(name).."; that passive keeps its own stats." end
+    for _,name in ipairs(unplacedJewels or {}) do lines[#lines+1]="- PoB does not know the passive tree socket of "..display(name).."; that jewel was left out." end
     for _,warning in ipairs(reply.warnings or {}) do lines[#lines+1]="- "..display(warning) end
     if (reply.warningCount or 0)>#(reply.warnings or {}) then lines[#lines+1]="More warnings were shortened." end
     lines[#lines+1]="Close this window to see the build. Check the Configuration tab for buffs, charges and enemy settings."
     return table.concat(lines,"\n")
 end
+-- Modifiers of the server's mods come as their stats, which are worded here: "{modded:Id;stat=value}".
+function M.WordModdedLines(item)
+    for _,key in ipairs({"implicitMods","explicitMods","enchantMods","scourgeMods"}) do
+        if type(item[key])=="table" then
+            local lines={}
+            for _,line in ipairs(item[key]) do
+                local text=type(line)=="table" and line.description or line
+                local id,stats=tostring(text):match("^{modded:([^;}]*)(.*)}$")
+                if not id then lines[#lines+1]=line
+                else
+                    local values={}
+                    for name,value in stats:gmatch(";([^=;]+)=(%-?%d+)") do values[#values+1]={name,tonumber(value)} end
+                    for _,worded in ipairs(moddedData.ModifierLines(id,values)) do
+                        -- One line each, as the official site has them.
+                        for part in worded:gmatch("[^\n]+") do
+                            lines[#lines+1]=type(line)=="table" and {description=part,flags=line.flags} or part
+                        end
+                    end
+                end
+            end
+            item[key]=lines
+        end
+    end
+    for _,socketed in ipairs(type(item.socketedItems)=="table" and item.socketedItems or {}) do M.WordModdedLines(socketed) end
+end
 function M.ApplyImport(tab, character, options)
+    -- Fails for a class no tree has, before anything of the build is replaced.
+    if options.tree then tab:TreeVersionOf(character) end
+    for _,list in ipairs({"equipment","jewels"}) do
+        for _,item in ipairs(type(character[list])=="table" and character[list] or {}) do M.WordModdedLines(item) end
+    end
     local skipped={}
     local overrides=character.passives and character.passives.skill_overrides
     if options.tree and overrides then
@@ -322,9 +363,18 @@ function M.ApplyImport(tab, character, options)
             end
         end
     end
+    -- Sockets a server's mod added have a place in the save that isn't known here.
+    local unplaced={}
+    if options.tree and type(character.jewels)=="table" then
+        for _,jewel in ipairs(character.jewels) do
+            if jewel.inventoryId=="PassiveJewels" and not tab.build.latestTree.jewelSlots[jewel.x+1] then
+                unplaced[#unplaced+1]=jewel.name~="" and jewel.name or jewel.typeLine
+            end
+        end
+    end
     if options.items then tab:ImportItemsAndSkills(character,options.clearItems,options.clearSkills,options.ignoreSwap) end
     if options.tree then tab:ImportPassiveTreeAndJewels(character,options.clearJewels) end
-    return skipped
+    return skipped,unplaced
 end
 function M.OpenImport(tab)
     local path=main.userPath.."LocalExile.json"
@@ -364,6 +414,7 @@ function M.OpenImport(tab)
             busy=false; if closed then return end
             if err then result(err); return end
             if reply.dataFolder then controls.dataFolder:SetText(reply.dataFolder) end
+            keepDatabase(path,controls)
             local accounts=reply.accounts or {}
             local wanted=trim(controls.account.buf):lower(); local matched
             for _,account in ipairs(accounts) do if account:lower()==wanted then matched=account; break end end
@@ -406,9 +457,9 @@ function M.OpenImport(tab)
             busy=false; if closed then return end
             if err then result(err); return end
             if type(reply.character)~="table" then result("The exporter did not return a character."); return end
-            local ok,skipped=pcall(M.ApplyImport,tab,reply.character,options)
+            local ok,skipped,unplaced=pcall(M.ApplyImport,tab,reply.character,options)
             if not ok then result("The character was read but PoB could not import it: "..display(skipped)); return end
-            result(M.DescribeImport(reply,skipped))
+            result(M.DescribeImport(reply,skipped,unplaced))
         end)
     end
     controls.databaseBrowse=new("ButtonControl"):ButtonControl({"TOPLEFT",nil,"TOPLEFT"},{565,42,85,22},"Browse...",function() browse("database") end)

@@ -392,7 +392,7 @@ function buildMode:Init(dbFileName, buildName, buildXML, convertBuild, importLin
 		local oneItem = self.itemsTab and #self.itemsTab.itemSetOrderList == 1
 		local oneConfig = self.configTab and #self.configTab.configSetOrderList == 1
 
-		local newSpecId = findNamedSetId(self.treeTab:GetSpecList(), value, self.treeListSpecialLinks)
+		local newSpecId = findNamedSetId(self.treeTab:GetLoadoutNames(), value, self.treeListSpecialLinks)
 		local newItemId = oneItem and 1 or findSetId(self.itemsTab.itemSetOrderList, value, self.itemsTab.itemSets, self.itemListSpecialLinks)
 		local newSkillId = oneSkill and 1 or findSetId(self.skillsTab.skillSetOrderList, value, self.skillsTab.skillSets, self.skillListSpecialLinks)
 		local newConfigId = oneConfig and 1 or findSetId(self.configTab.configSetOrderList, value, self.configTab.configSets, self.configListSpecialLinks)
@@ -776,6 +776,7 @@ function buildMode:SyncLoadouts()
 	local itemList = {}
 	local skillList = {}
 	local configList = {}
+	local loadoutNames = {}
 	-- used when clicking on the dropdown to set the correct setId for each SetActiveSet()
 	self.treeListSpecialLinks, self.itemListSpecialLinks, self.skillListSpecialLinks, self.configListSpecialLinks = {}, {}, {}, {}
 
@@ -786,6 +787,7 @@ function buildMode:SyncLoadouts()
 	if self.treeTab ~= nil and self.itemsTab ~= nil and self.skillsTab ~= nil and self.configTab ~= nil then
 		local transferTable = {}
 		local sortedTreeListSpecialLinks = {}
+		loadoutNames = self.treeTab:GetLoadoutNames()
 		for id, spec in ipairs(self.treeTab.specList) do
 			local specTitle = spec.title or "Default"
 			-- only alphanumeric and comma are allowed in the braces { }
@@ -809,7 +811,7 @@ function buildMode:SyncLoadouts()
 					transferTable = {}
 				end
 			else
-				t_insert(treeList, (spec.treeVersion ~= latestTreeVersion and ("["..treeVersions[spec.treeVersion].display.."] ") or "")..(specTitle))
+				t_insert(treeList, loadoutNames[id])
 			end
 		end
 
@@ -869,7 +871,9 @@ function buildMode:SyncLoadouts()
 
 	-- Try to select loadout in dropdown based on currently selected tree
 	if self.treeTab then
+		-- By the name in the list: another version's tree can have the same title.
 		local treeName = self.treeTab.specList[self.treeTab.activeSpec].title or "Default"
+		if not treeName:find("{[%w,]+}") then treeName = loadoutNames[self.treeTab.activeSpec] or treeName end
 		for i, loadout in ipairs(filteredList) do
 			if loadout == treeName then
 				local linkMatch = string.match(treeName, "%{(%w+)%}") or treeName
@@ -1162,6 +1166,11 @@ function buildMode:OnFrame(inputEvents)
 	if not self.targetVersion then
 		main:DrawBackground(main.viewPort)
 		return
+	end
+
+	-- A calculation for a tree of another version leaves the gems at that one's numbers.
+	if self.spec then
+		moddedData:UseVersion(self.spec.treeVersion)
 	end
 
 	if self.abortSave and not launch.devMode then

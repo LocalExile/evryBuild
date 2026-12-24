@@ -38,6 +38,7 @@ Run these commands from that same PowerShell window, stopping if any command fai
 dotnet test tests/LocalExile.Export.Tests
 python tests/evrybuild/test_localexile.py -v
 python tests/evrybuild/test_exporter.py -v
+python tests/evrybuild/test_modded.py -v
 python tests/evrybuild/test_updater.py -v
 python -m unittest discover -s scripts -p test_package_evrybuild.py -v
 ```

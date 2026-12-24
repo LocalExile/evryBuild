@@ -1,0 +1,689 @@
+"""Checks of the "3.29 Modded" version: the whole program is loaded with a small modded.json, as the server mod evryBuild Sync
+writes it, and with none.
+  python tests/evrybuild/test_modded.py -v
+"""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+RUNTIME = ROOT / 'runtime'
+
+# life189 gives 5% increased Armour and maximum Life in the game. Here one mod made it +5 to maximum Life and another
+# doubles every passive: the server's own total, 10, is what counts.
+# Of the game's item classes that share a type here.
+NEW_BASES = [('Life', 'LifeFlask'), ('Mana', 'ManaFlask'), ('Hybrid', 'HybridFlask'), ('Utility', 'UtilityFlask'), ('Sword', 'One Hand Sword'),
+    ('Rapier', 'Thrusting One Hand Sword'), ('Dagger', 'Dagger'), ('Rune', 'Rune Dagger'), ('Staff', 'Staff'), ('Warstaff', 'Warstaff'), ('Eye', 'AbyssJewel'), ('Charm', 'AnimalCharm')]
+def stat_mod(stat, low, high): return {'id': 'Test', 'stats': [[stat, low, high]]}
+
+SNAPSHOT = {
+    'format': 1,
+    'changed': {
+        'passives': {
+            'life189': {'skill': 50904, 'name': 'Life and Armour', 'stats': [['base_maximum_life', 10]],
+                'icon': 'Art/2DArt/SkillIcons/passives/increasedarmorandlife.dds', 'links': [408, 6981, 22627, 24755, 47175],
+                'at': [-2824.3, 1642.4, 3, 9]},
+            # One that only cluster jewels have, put on the tree.
+            'mana_mastery': {'skill': 63559, 'name': 'Mana Mastery', 'stats': [], 'icon': '', 'mastery': 'Mana'},
+            'tester_start': {'skill': 62001, 'name': 'Tester', 'stats': [], 'icon': '', 'ascendancy': 'TestAscendancy', 'ascendancyStart': True, 'links': [62002], 'at': [9000, -9000, 0, 0]},
+            'tester_life': {'skill': 62002, 'name': 'Tested', 'stats': [['base_maximum_life', 30]], 'icon': '', 'ascendancy': 'TestAscendancy', 'links': [62001], 'at': [300, 0, 0, 0]},
+            'cooked_alive': {'skill': 408, 'name': 'Cooked Alive', 'notable': True, 'stats': [['base_maximum_life', 7]], 'icon': '', 'links': [50904], 'at': [-2700, 1500, 0, 0]},
+            # Renamed.
+            'resolute_technique1138': {'skill': 31961, 'name': 'Steady Hand', 'stats': [['resolute_technique', 1]], 'icon': 'Art/2DArt/SkillIcons/passives/KeystoneResoluteTechnique.dds', 'keystone': True, 'flavour': 'Great tacticians learn that consistency often trumps potential.', 'links': [63282], 'at': [-7952.3, 487.6, 0, 0]},
+            'life_notable1697': {'skill': 55485, 'name': 'Iron Constitution', 'stats': [['maximum_life_+%', 10], ['base_maximum_life', 20]], 'icon': 'Art/2DArt/SkillIcons/passives/Constitution.dds', 'notable': True, 'links': [12382, 13714, 65034], 'at': [-1402.8, 818.7, 3, 11]},
+            # A passive at a place no tree has, and a jewel socket that was taken out.
+            'broken': {'skill': 61000, 'name': 'Broken', 'stats': [], 'icon': '', 'links': [], 'at': [100, 100, 2, 40]},
+            'made_socket': {'skill': 61198, 'name': 'Basic Jewel Socket', 'stats': [], 'icon': '', 'socket': True, 'links': [], 'at': [9000, 9000, 0, 0]},
+            'removed_socket': {'skill': 31683, 'name': 'Basic Jewel Socket', 'stats': [], 'icon': '', 'socket': True},
+            # What a hand-edited or damaged file can have: none of it may cost the other changes.
+            'text': 'no passive', 'nameless': {'skill': 61001, 'stats': [], 'links': [], 'at': [100, 100, 2, 1]},
+            'between_places': {'skill': 61002, 'name': 'Half', 'stats': [], 'links': [], 'at': [100, 100, 2, 1.5]},
+            'own_neighbour': {'skill': 61003, 'name': 'Alone', 'stats': [], 'icon': '', 'links': [61003], 'at': [9000, 9000, 0, 0]},
+            'affliction_maximum_life': {'skill': 1, 'name': 'Life', 'stats': [['maximum_life_+%', 8]], 'icon': ''},
+        },
+        'ascendancies': {'TestAscendancy': {'name': 'Tester', 'character': 'Witch', 'rect': '', 'colour': '', 'flavour': ''},
+            'Necromancer': {'name': 'Bonecaller', 'character': 'Witch', 'rect': '', 'colour': '', 'flavour': ''}},
+        'uniques': {'Facebreaker': {'name': 'Facebreaker', 'base': 'Stealth Gloves', 'level': 1, 'implicits': [], 'mods': [{'id': 'CriticalMultiplierUniqueGlovesDexInt2', 'stats': [['base_critical_strike_multiplier_+', 90, 90]]}]},
+            # On another base, on one of several with that name, with a base for each variant, and on a base evryBuild writes without the umlaut.
+            "Kaom's Sign": {'name': "Kaom's Sign", 'base': 'Coral Ring', 'implicits': [stat_mod('base_maximum_life', 20, 30)], 'mods': [stat_mod('additional_strength', 10, 20)],
+                'variants': [{'name': '', 'base': 'Gold Ring', 'mods': [stat_mod('base_maximum_mana', 5, 6)], 'implicits': [stat_mod('base_item_found_rarity_+%', 6, 15)]}]},
+            'Call of the Brotherhood': {'name': 'Call of the Brotherhood', 'base': 'Two-Stone Ring', 'implicits': [stat_mod('base_maximum_life', 20, 30)], 'mods': []},
+            'Beacon of Madness': {'name': 'Beacon of Madness', 'base': 'Two-Toned Boots', 'implicits': [], 'mods': [stat_mod('base_maximum_life', 500, 600)], 'variants': [
+                {'name': name, 'base': 'Two-Toned Boots', 'mods': [stat_mod(stat, 10, 20)], 'implicits': [{'id': id, 'stats': [['base_maximum_mana', 1, 2]]}]}
+                for name, stat, id in (('Chaos', 'additional_dexterity', 'ColdAndLightningResistImplicitBoots1'), ('Physical', 'additional_strength', 'FireAndColdResistImplicitBoots1_'))]},
+            'Duskdawn': {'name': 'Duskdawn', 'base': 'Maelstr\u00f6m Staff', 'implicits': [], 'mods': [stat_mod('base_maximum_life', 7, 7)]},
+            # evryBuild knows its gems, the server only a number. The other is one unique for each of its bases there.
+            "Replica Dragonfang's Flight": {'name': "Replica Dragonfang's Flight", 'base': 'Onyx Amulet', 'implicits': [stat_mod('additional_all_attributes', 15, 20)],
+                'mods': [stat_mod('random_skill_gem_level_+_index', 1, 287), stat_mod('base_maximum_life', 500, 600)]},
+            "Precursor's Emblem|Ruby Ring": {'name': "Precursor's Emblem", 'base': 'Ruby Ring', 'implicits': [stat_mod('base_fire_damage_resistance_%', 40, 50)], 'mods': []},
+            'Pure Talent': {'name': 'Pure Talent', 'base': 'Viridian Jewel', 'implicits': [], 'limit': 1, 'mods': [
+                stat_mod('local_unique_jewel_movement_speed_+%_with_passive_tree_connected_to_ranger_start', 9, 9)]},
+            'Mightblood Ire': {'name': 'Mightblood Ire', 'base': 'Ironwood Tincture', 'implicits': [
+                {'id': 'TinctureStunThresholdImplicit1', 'stats': [['stun_duration_+%_with_tinctured_weapons', 15, 25], ['stun_threshold_reduction_+%_with_tinctured_weapons', 40, 40]]}],
+                'mods': [stat_mod('local_tincture_toxicity_rate_+%', -50, -40)]},
+            'Pearl of Tsoatha': {'name': 'Pearl of Tsoatha', 'base': 'Prismatic Ring', 'implicits': [{'id': 'AllResistancesImplicitRing1', 'stats': [['base_resist_all_elements_%', 8, 10]]}],
+                'mods': [{'id': 'AllResistancesUniqueRing98', 'stats': [['base_resist_all_elements_%', 27, 34]]}, {'id': 'ElementalDamageUnique__5', 'stats': [['elemental_damage_+%', 60, 90]]},
+                    stat_mod('local_pearl_random_support_gem_1_index', 1, 164)]},
+            'Test Band': {'name': 'Test Band', 'base': 'Iron Ring', 'level': 1, 'implicits': [], 'mods': [{'id': 'TestUnique', 'stats': [['base_maximum_life', 30, 40]]}]}},
+        'skills': {'Fireball': {'cast': 500, 'stats': {':requires': 1}}, 'EnduringCry': {'cast': 800, 'stats': {':requires': 16}}, 'FlamethrowerTrap': {'cast': 1000, 'stats': {':requires': 16, 'base_skill_effect_duration': 8000}}},
+        # Of a wrong kind where evryBuild would only notice when it calculates.
+        'classes': {'Witch': {'strength': 14, 'dexterity': 14, 'intelligence': 32, 'life': 'abc', 'mana': 34}},
+        'cluster': {'alsoGrant': {'thousand': 2000}},
+        'modifiers': {
+            'TinctureCooldownRecovery1': {'hash': 42402, 'name': 'Lucid', 'domain': 34, 'type': 1, 'level': 1, 'group': 'TinctureCooldownRecovery',
+                'stats': [['local_tincture_cooldown_recovery_+%', 26, 34]], 'weights': [['tincture', 800], ['default', 0]]},
+            'IncreasedLife12': {'hash': 1, 'name': 'Prime', 'domain': 1, 'type': 1, 'level': 86, 'group': 'IncreasedLife',
+                'stats': [['base_maximum_life', 200, 210]], 'weights': [['body_armour', 1000], ['default', 0]], 'tags': ['life']},
+            **{id: {'hash': 3, 'name': 'Other', 'domain': 1, 'type': 1, 'level': 1, 'group': 'IncreasedLife', 'stats': [stat], 'weights': [['default', 1000]]}
+                for id, stat in (('IncreasedLife5', ['base_cannot_be_frozen', 1, 1]), ('IncreasedLife6', ['attack_speed_+%', 10, 15]), ('IncreasedLife7', ['base_maximum_life', -50, -40]))},
+            **{id: {'hash': 4, 'name': '', 'domain': 1, 'type': 28, 'level': 1, 'group': 'TestExarch', 'stats': [['base_maximum_life', *roll]], 'weights': [['default', 1000]]}
+                for id, roll in (('TestExarchLife', (1, 2)), ('TestExarchMoreLife', (3, 4)))},
+            'TestNewSuffix': {'hash': 2, 'name': 'of Tests', 'domain': 1, 'type': 2, 'level': 1, 'group': 'TestNewSuffix',
+                'stats': [['base_maximum_mana', 500, 600]], 'weights': [['body_armour', 1000], ['default', 0]], 'tags': ['mana']},
+        },
+        'bases': {
+            # The game's own, one of a race event with the same name, and a quiver of the first ones.
+            'Metadata/Items/Tinctures/Tincture2': {'name': 'Rosethorn Tincture', 'class': 'Tincture', 'domain': 34, 'tags': ['default', 'tincture'], 'level': 18, 'requires': [0, 0, 0],
+                'implicits': [{'id': 'TinctureCriticalStrikeChanceImplicit1', 'stats': [['critical_strike_chance_+%_with_tinctured_weapons', 140, 200]]}], 'tincture': {'manaBurn': 0.7, 'cooldown': 4}},
+            'Metadata/Items/Tinctures/TinctureCriticalStrike': {'name': 'Rosethorn Tincture', 'class': 'Tincture', 'domain': 34, 'tags': ['default', 'tincture'], 'level': 1, 'requires': [0, 0, 0],
+                'implicits': [], 'tincture': {'manaBurn': 1, 'cooldown': 20}},
+            'Metadata/Items/Quivers/Quiver5': {'name': 'Light Quiver', 'class': 'Quiver', 'domain': 1, 'tags': ['default', 'quiver'], 'level': 1, 'requires': [0, 0, 0],
+                'implicits': [stat_mod('additional_dexterity', 100, 120)]},
+            'Metadata/Items/Armours/BodyArmours/BodyInt17': {'name': 'Vaal Regalia', 'class': 'Body Armour', 'domain': 1,
+                'tags': ['armour', 'body_armour', 'default', 'int_armour', 'top_tier_base_item_type'], 'level': 60,
+                'requires': [0, 0, 150], 'implicits': [], 'affixes': [4, 5],
+                'armour': {'armour': [0, 0], 'evasion': [0, 0], 'energyShield': [300, 400], 'ward': [0, 0], 'block': 0}},
+            'Metadata/Items/Armours/BodyArmours/BodyStr17': {'name': 'Glorious Plate', 'class': 'Body Armour', 'domain': 1, 'tags': ['body_armour', 'str_armour', 'armour', 'default'],
+                'level': 1, 'requires': ['abc', 0, 0], 'implicits': []},
+            'Metadata/Items/Test/Graft': {'name': 'Freezing Tulgraft', 'class': 'Graft', 'domain': 38, 'tags': ['default', 'graft'], 'level': 1, 'requires': [0, 0, 0],
+                'implicits': [], 'affixes': [3, 3]},
+            **{f'Metadata/Items/Test/New{n}': {'name': 'New '+name, 'class': kind, 'domain': 1, 'tags': ['default'], 'level': 1, 'requires': [0, 0, 0], 'implicits': []}
+                for n, (name, kind) in enumerate(NEW_BASES)},
+            # Half of it is fine, and then there are no numbers of affixes.
+            'Metadata/Items/Armours/Helmets/HelmetStr11': {'name': 'Eternal Burgonet', 'class': 'Helmet', 'domain': 1,
+                'tags': ['armour', 'default', 'helmet', 'str_armour', 'top_tier_base_item_type'], 'level': 69, 'requires': [1, 0, 0], 'implicits': [], 'affixes': [],
+                'armour': {'armour': [1, 2], 'evasion': [0, 0], 'energyShield': [0, 0], 'ward': [0, 0], 'block': 0}},
+        },
+    },
+    'removed': {'uniques': [5], 'modifiers': ['DivergentCommandmentOfInfernoOnCritUnique__1', 'AllResistancesImplicitRing1', 'ElementalDamageUnique__5']},
+    'grants': {'damaged': 5, 'no_points': {'attributeStats': [{'attribute': 'strength', 'per': 0, 'stats': [['base_maximum_life', 1]]}]}, 'a_first': {'attributes': {'strength': {'life': [3, 1]}}}, 'example': {
+        'player': [{'class': None, 'ascendancies': None, 'stats': [['base_movement_velocity_+%', 20]]},
+            {'class': 'Witch', 'ascendancies': None, 'stats': [['base_maximum_life', 1000]]}],
+        'attributes': {'strength': {'life': [1, 1]}},
+        'attributeStats': [{'attribute': 'intelligence', 'per': 10, 'stats': [['base_maximum_energy_shield', 2]]}]}},
+}
+
+SCRIPT = r'''
+dofile("HeadlessWrapper.lua")
+local result = { latest = latestTreeVersion, display = treeVersions[latestTreeVersion].display, count = #treeVersionList, error = moddedData.error }
+newBuild()
+local function frame() build.buildFlag = true; runCallback("OnFrame"); return build.calcsTab.mainOutput end
+local spec = build.spec
+local function passive() local node = build.spec.tree.nodes[50904]; return { lines = node.sd, life = node.modList:Sum("BASE", nil, "Life") } end
+result.alsoGrant = spec.tree.clusterAlsoGrant
+for _, class in pairs(spec.tree.classes) do for _, own in pairs(class.classes) do if own.name == "Tester" then result.ascendancy = class.name end end end
+for _, raw in ipairs(data.uniques.modded or {}) do result.unique = raw end
+result.version, result.passive = spec.treeVersion, passive()
+local regalia = data.itemBases["Vaal Regalia"]
+result.base = { min = regalia.armour.EnergyShieldBaseMin, max = regalia.armour.EnergyShieldBaseMax }
+result.damaged = { data.itemBases["Eternal Burgonet"].armour.ArmourBaseMin, data.itemBases["Eternal Burgonet"].req.str }
+result.roll, result.new = data.itemMods.Item.IncreasedLife12[1], data.itemMods.Item.TestNewSuffix and data.itemMods.Item.TestNewSuffix[1]
+local rare = new("Item"):Item("Rarity: RARE\nTest\nVaal Regalia\nCrafted: true\nImplicits: 0\n")
+result.limits = { rare.prefixes.limit or rare.affixLimit / 2, rare.suffixes.limit or rare.affixLimit / 2 }
+result.graft = new("Item"):Item("Rarity: RARE\nTest\nFreezing Tulgraft\nCrafted: true\nImplicits: 0\n").affixLimit
+result.newBases = {}
+for name, base in pairs(data.itemBases) do if name:find("^New ") then result.newBases[name] = { base.type, base.subType } end end
+result.fromZero = moddedData.Lines({ { "base_maximum_life", 0, 10 } })[1]
+result.controls = build.itemsTab.controls.displayItemAffix9 ~= nil
+spec:SelectClass(0); local o = frame()
+result.scion = { life = o.Life, speed = o.MovementSpeedMod, shield = o.EnergyShield, str = o.Str, int = o.Int }
+spec:SelectClass(3); result.witch = frame().Life
+local LE = LoadModule("Modules/LocalExile")
+local item = { explicitMods = { "{modded:TestNewSuffix;base_maximum_mana=555}", { description = "{modded:IncreasedLife12;base_maximum_life=205}", flags = { fractured = true } }, "+1 to Level" },
+	enchantMods = { "{modded:TestEffect;display_nothing=1}", "{modded:TestOther;local_display_no_such_thing=1}", "{modded:TestThird;dummy_stat_display_nothing=1}", "{modded:TestBare}" } }
+LE.WordModdedLines(item)
+result.item = item
+local function treeOf(class) build.importTab:ImportPassiveTreeAndJewels({ class = class, level = 1, league = "Standard", jewels = {}, passives = { hashes = {}, hashes_ex = {} } }, false) end
+treeOf("Witch"); result.imported = build.spec.treeVersion
+local ok, message = pcall(treeOf, "Nobody"); result.unknown = not ok and message
+local cluster = data.clusterJewels.jewels["Medium Cluster Jewel"].skills
+result.otherSize = cluster.affliction_maximum_life ~= nil; result.listed = rawget(cluster, "affliction_maximum_life") ~= nil
+result.socket = { tree = build.latestTree.nodes[31683] ~= nil, slot = build.itemsTab.sockets[31683] ~= nil, broken = (build.latestTree.nodes[61000] or build.latestTree.nodes[61001] or build.latestTree.nodes[61002]) ~= nil }
+result.alone = build.latestTree.nodes[61003] ~= nil
+local function fireball(group)
+	local gem = build.skillsTab.socketGroupList[group or 1].gemList[1]
+	return { cast = data.skills.Fireball.castTime, level = gem.reqLevel }
+end
+build.skillsTab:PasteSocketGroup("Slot: Body Armour\nFireball 20/0  1\n"); frame()
+result.gem = fireball()
+if moddedData.version then
+	local other = new("PassiveSpec"):PassiveSpec(build, "3_29")
+	build.calcsTab:GetMiscCalculator()({ spec = other }); local during = data.skills.Fireball.castTime
+	runCallback("OnFrame"); result.between = { during = during, after = fireball() }
+	build.treeTab:ConvertToVersion("3_29", true, false, true); frame()
+	result.stock = { gem = fireball(), version = build.spec.treeVersion, passive = passive(), offered = build.treeTab.showConvert }
+	build.treeTab:ConvertToVersion(moddedData.LatestLike(build.spec.treeVersion), true, false); frame()
+	result.back = { gem = fireball(), version = build.spec.treeVersion, passive = passive(), offered = build.treeTab.showConvert }
+end
+-- A mod took the cooldown of a warcry and a trap away.
+result.cries = {}
+for _, name in ipairs({ "Enduring Cry", "Flamethrower Trap" }) do
+	newBuild(); build.skillsTab:PasteSocketGroup("Slot: Body Armour\n"..name.." 20/0  1\n"); build.mainSocketGroup = 1; frame()
+	table.insert(result.cries, launch.promptMsg or build.calcsTab.mainOutput.Life); launch.promptMsg = nil
+end
+for _, class in pairs(build.spec.tree.classes) do for _, own in pairs(class.classes) do if own.name == "Tester" then result.colour = own.flavourTextColour end end end
+-- A Foulborn modifier put on and taken off again.
+if moddedData.version then
+	for _, list in pairs(data.uniques) do for _, raw in pairs(list) do if raw:match("^%s*Facebreaker\n") then
+		local item = new("Item"):Item("Rarity: Unique\n"..raw)
+		for old, now in pairs(data.foulbornMap.Facebreaker) do item:MutateMod(old, now, true); item:MutateMod(now, old, false) end
+		result.restored = {} for _, line in ipairs(item.explicitModLines) do table.insert(result.restored, line.line) end
+	end end end
+	local path = os.getenv("EVRYBUILD_MODDED"); local open = io.open
+	result.held = { moddedData:HasChanged() }
+	io.open = function(name, ...) if name == path then return nil, "held" end return open(name, ...) end
+	table.insert(result.held, moddedData:HasChanged()); io.open = open; table.insert(result.held, moddedData:HasChanged())
+	io.open = function(name, ...) if name == path then return nil, "gone" end return open(name, ...) end
+	table.insert(result.held, moddedData:HasChanged()); table.insert(result.held, moddedData:HasChanged()); io.open = open
+end
+do
+	local node = main:LoadTree(latestTreeVersion).nodes[408]
+	result.fromCluster = {}
+	for _, other in ipairs(node.linkedId or {}) do table.insert(result.fromCluster, tonumber(other)) end
+end
+-- Affixes that do something else now, on an item with one that kept the old line.
+if moddedData.version then
+	result.crafted = {}
+	for _, id in ipairs({"IncreasedLife5", "IncreasedLife6", "IncreasedLife7"}) do
+		for _, order in ipairs({{id, "IncreasedLifeEnhancedBodyMod___"}, {"IncreasedLifeEnhancedBodyMod___", id}}) do
+			local item = new("Item"):Item("Rarity: RARE\nTest\nAstral Plate\nCrafted: true\nPrefix: {range:0}"..order[1].."\nPrefix: {range:0}"..order[2].."\nItem Level: 90\nImplicits: 0")
+			item:Craft()
+			local lines = {} for _, line in ipairs(item.explicitModLines) do table.insert(lines, line.line) end
+			table.sort(lines) table.insert(result.crafted, lines)
+		end
+	end
+end
+if moddedData.version then
+	newBuild(); build.spec:SelectClass(3); build.spec:SelectAscendClass(#build.spec.curClass.classes)
+	build.treeTab:ConvertToVersion("3_29"); result.leftBehind = { build.spec.treeVersion, build.spec.curAscendClassId, build.spec.curAscendClassName }
+end
+-- Windows that go through what mods added and took out.
+do
+	local popup = require("Modules.AddImplicitPopup")
+	local function add(raw)
+		build.itemsTab:SetDisplayItem(new("Item"):Item(raw))
+		local ok, err = pcall(popup.AddImplicitToDisplayItem, build.itemsTab, build.itemsTab.displayItem)
+		while main.popups[1] do main:ClosePopup() end
+		return ok or tostring(err)
+	end
+	result.implicits = { add("Rarity: RARE\nTest\nEternal Burgonet\nSearing Exarch Item\nItem Level: 100\nCrafted: true\nImplicits: 0\n"),
+		add("Rarity: UNIQUE\n"..main.uniqueDB.byTitle["the squire"].raw) }
+	local linked = new("PassiveSpec"):PassiveSpec(build, latestTreeVersion)
+	local ok, err = pcall(linked.DecodeURL, linked, "https://www.pathofexile.com/passive-skill-tree/3.29.0/AAAABgAACyj6KlNilWh0gseUoLJw2E3aYvhH-egAAQtW-Ec=")
+	result.masteryLink = { ok or tostring(err), linked.nodes[63559] ~= nil }
+end
+-- The game's own two prefix and suffix lines of life regeneration, of which one has decimals.
+do
+	local item = new("Item"):Item("Rarity: RARE\nTest\nVaal Regalia\nCrafted: true\nPrefix: {range:0}IncreasedEnergyShieldEnhancedModRegen_\nSuffix: {range:0}EnergyShieldRegenerationPerMinute2\nItem Level: 90\nImplicits: 0")
+	local ok, err = pcall(item.Craft, item)
+	result.summed = { ok or tostring(err) } for _, line in ipairs(item.explicitModLines) do table.insert(result.summed, line.line) end
+	local mods = data.itemMods.Item.TestNewSuffix
+	result.byLines = mods and mods.tradeHashes == nil
+	result.retired = { moddedData.ModifierLines("TestOwn", { { "old_do_not_use_life_leech_from_attack_damage_permyriad_vs_chilled_enemies", 1, 1 } })[1],
+		moddedData.ModifierLines("LifeLeechFromAttacksAgainstChilledEnemiesUniqueBelt14", { { "old_do_not_use_life_leech_from_attack_damage_permyriad_vs_chilled_enemies", 100, 100 } })[1] }
+end
+-- From an ascendancy with a start of its own to a tree without it, and back.
+if moddedData.version then
+	newBuild(); build.spec:SelectClass(3); build.spec:SelectAscendClass(#build.spec.curClass.classes); build.spec:AddUndoState()
+	result.start = build.spec.curAscendClass.startNodeId
+	local function import(class, league)
+		return pcall(build.importTab.ImportPassiveTreeAndJewels, build.importTab, { class = class, league = league, level = 90, jewels = {},
+			passives = { hashes = {}, hashes_ex = {}, mastery_effects = {}, skill_overrides = {}, jewel_data = {} } }, true)
+	end
+	result.away = {}
+	local function note(ok, err) table.insert(result.away, ok and build.spec.treeVersion.." "..build.spec.curAscendClassName or tostring(err)) end
+	note(import("Witch", "Ruthless Standard")); note(pcall(build.spec.Undo, build.spec)); note(pcall(build.spec.Redo, build.spec))
+	note(import("Tester", "Standard")); note(pcall(build.spec.Undo, build.spec))
+	result.refused = { (import("Nobody", "Standard")), build.spec.treeVersion }
+end
+if moddedData.version then
+	local base, mod = data.itemBases["Rosethorn Tincture"], nil
+	for _, list in pairs(data.itemMods) do mod = mod or list.TinctureCooldownRecovery1 end
+	result.tincture = { base.tincture.cooldown, base.tincture.manaBurn, base.implicit, data.itemBases["Light Quiver"].implicit, mod[1] }
+end
+-- What an item grants by the game's name.
+newBuild()
+local amulet = new("Item"):Item("Rarity: Rare\nTest\nOnyx Amulet\nImplicits: 0\nResolute Technique\nAllocates Constitution"); build.itemsTab:AddItem(amulet, true)
+build.itemsTab.slots["Amulet"]:SetSelItemId(amulet.id); frame()
+local granted = { }
+for id in pairs(build.calcsTab.mainEnv.grantedPassives) do table.insert(granted, build.spec.nodes[id].dn) end
+result.renamed = { build.calcsTab.mainEnv.modDB:Flag(nil, "NeverCrit") == true, granted, build.calcsTab.mainEnv.keystonesAdded["Resolute Technique"] == true }
+-- Two trees of one name, and a class the changed tree doesn't have.
+newBuild(); treeOf("Witch")
+build.treeTab.specList[2] = new("PassiveSpec"):PassiveSpec(build, latestTreeVersion); build.treeTab:SetActiveSpec(1)
+result.active = { }
+for _, class in ipairs({ "Necromancer", "Necromancer" }) do treeOf(class); table.insert(result.active, build.treeTab.activeSpec) end
+newBuild()
+-- A jewel in a passive that is a socket only in one version.
+if moddedData.version then
+	newBuild(); build.itemsTab:UpdateSockets()
+	local slot, item = build.itemsTab.sockets[61198], new("Item"):Item("Rarity: Rare\nTest\nCobalt Jewel\nImplicits: 0\n+500 to maximum Life")
+	build.itemsTab:AddItem(item, true); slot:SetSelItemId(item.id); build.itemsTab:PopulateSlots()
+	result.sockets = {}
+	for _, version in ipairs({ "3_29_modded", "3_29" }) do
+		build.treeTab:ConvertToVersion(version, false, false, true)
+		local node
+		local function life(id)
+			slot:SetSelItemId(id); node = build.spec.nodes[61198]
+			node.alloc = true; build.spec.allocNodes[61198] = node; build.itemsTab:UpdateSockets()
+			return frame().Life
+		end
+		local without = life(0); local with = life(item.id)
+		table.insert(result.sockets, { node.type == "Socket", slot.inactive, with - without >= 500 })
+	end
+	-- As it is made, before a server's change to it.
+	local made = data.uniques.generated
+	data.uniques.generated = { }; LoadModule("Data/Uniques/Special/Generated")
+	data.uniques.generated, made = made, data.uniques.generated
+	for _, raw in ipairs(made) do if raw:match("^Pearl of Tsoatha") then
+		result.pearl = #new("Item"):Item(raw, "UNIQUE").implicitModLines
+	end end
+end
+if moddedData.version then
+	result.moved, result.emblems = {}, 0
+	for _, list in pairs(data.uniques) do for _, raw in pairs(list) do
+		local title = raw:match("^%s*([^\n]+)")
+		if title == "Pure Talent" or title == "Mightblood Ire" then
+			result[title] = { }
+			local item = new("Item"):Item(raw, "UNIQUE")
+			for _, list in ipairs({ item.implicitModLines, item.explicitModLines }) do
+				for _, line in ipairs(list) do table.insert(result[title], line.line) end
+			end
+		elseif title == "Pearl of Tsoatha" then
+			local item, active = new("Item"):Item(raw, "UNIQUE"), 0
+			for _, line in ipairs(item.explicitModLines) do if item:CheckModLineVariant(line) then active = active + 1 end end
+			result.pearlChanged = { #item.variantList, #item.implicitModLines, active, raw:find("(60-90)% increased Elemental Damage", 1, true) ~= nil }
+		end
+		if title == "Precursor's Emblem" then result.emblems = result.emblems + 1 end
+		if title == "Replica Dragonfang's Flight" then
+			local item = new("Item"):Item(raw, "UNIQUE")
+			result.dragonfang = { #item.variantList, item.implicitModLines[1].line, #item.implicitModLines, (raw:find("+(500-600) to maximum Life", 1, true)) ~= nil, raw:find("(1-287)", 1, true) == nil }
+		end
+		if title == "Kaom's Sign" or title == "Call of the Brotherhood" or title == "Beacon of Madness" or title == "Duskdawn" then
+			local function show(item)
+				local lines = { item.baseName or "none" }
+				for _, of in ipairs({ item.implicitModLines, item.explicitModLines }) do for _, line in ipairs(of) do
+					if item:CheckModLineVariant(line) then table.insert(lines, line.line) end
+				end end
+				return table.concat(lines, ", ")
+			end
+			local item = new("Item"):Item(raw, "UNIQUE")
+			result.moved[title] = { show(item) }
+			if item.usesVariantGroups then
+				item.variantGroupSelections = { 2 }; item:BuildAndParseRaw(); table.insert(result.moved[title], show(item))
+			end
+		end
+	end end
+end
+-- A second set of skills isn't shown when the version changes.
+if moddedData.version then
+	newBuild()
+	-- The first group is looked at anew when its set is shown.
+	for _ = 1, 2 do build.skillsTab:PasteSocketGroup("Slot: Body Armour\nFireball 20/0  1\n") end
+	frame()
+	local shown = build.skillsTab.activeSkillSetId
+	build.skillsTab:NewSkillSet(shown + 1); table.insert(build.skillsTab.skillSetOrderList, shown + 1); build.skillsTab:SetActiveSkillSet(shown + 1)
+	build.treeTab:ConvertToVersion("3_29", true, false, true); frame()
+	build.skillsTab:SetActiveSkillSet(shown); result.otherSet = fireball(2).level
+	-- The build of a modded server where its changes are and aren't.
+	local asked; local popup = main.OpenMessagePopup
+	main.OpenMessagePopup = function(_, title) asked = (asked or "")..title end
+	local function open()
+		asked = nil
+		local function saved() return { elem = "Spec", attrib = { treeVersion = "3_29_modded", classId = "3", ascendClassId = "0", nodes = "" } } end
+		build.treeTab:Load({ elem = "Tree", attrib = {}, saved(), saved() }) return { build.spec.treeVersion, asked or "" } end
+	result.opened = open()
+	local modded = treeVersions["3_29_modded"]; treeVersions["3_29_modded"] = nil
+	result.openedWithout = open(); treeVersions["3_29_modded"] = modded; main.OpenMessagePopup = popup
+end
+-- Importing a class no tree has leaves the build alone.
+result.kept = {}
+for _, who in ipairs({ { "Nobody", "Standard" }, { "Tester", "Ruthless SSF" } }) do
+	newBuild(); build.skillsTab:PasteSocketGroup("Slot: Body Armour\nFireball 20/0  1\n")
+	local ok, message = pcall(LE.ApplyImport, build.importTab, { class = who[1], level = 50, league = who[2], equipment = {}, jewels = {}, passives = { hashes = {}, hashes_ex = {} } }, { tree = true, items = true, clearItems = true, clearSkills = true })
+	table.insert(result.kept, { ok, message:match(who[1]), #build.skillsTab.socketGroupList })
+end
+newBuild(); LE.ApplyImport(build.importTab, { class = "Occultist", level = 50, league = "Ruthless", equipment = {}, jewels = {}, passives = { hashes = {}, hashes_ex = {} } }, { tree = true })
+result.ruthless = { build.spec.treeVersion, build.spec.curAscendClassName }
+-- One that a mod replaced: by its new and its old name, in the normal and the Ruthless tree.
+result.replaced = {}
+for _, who in ipairs(moddedData.version and { { "Bonecaller", "Standard" }, { "Bonecaller", "Ruthless" }, { "Necromancer", "Standard" }, { "Necromancer", "Ruthless" } } or { { "Necromancer", "Standard" } }) do
+	newBuild(); LE.ApplyImport(build.importTab, { class = who[1], level = 50, league = who[2], equipment = {}, jewels = {}, passives = { hashes = {}, hashes_ex = {} } }, { tree = true })
+	table.insert(result.replaced, { build.spec.treeVersion, build.spec.curAscendClassName })
+end
+-- The loadouts of a build of 3.29.
+newBuild()
+for i, name in ipairs({ "A", "B" }) do
+	build.treeTab.specList[i] = new("PassiveSpec"):PassiveSpec(build, "3_29"); build.treeTab.specList[i].title = name
+	if i > 1 then build.itemsTab:NewItemSet(i); build.itemsTab.itemSetOrderList[i] = i end
+	build.itemsTab.itemSets[i].title = name
+end
+local function loadouts()
+	build:SyncLoadouts(); local found = {}
+	for _, entry in ipairs(build.controls.buildLoadouts.list) do if entry == "A" or entry == "B" then table.insert(found, entry) end end
+	return found
+end
+build.treeTab:SetActiveSpec(1); result.loadouts = loadouts()
+build.controls.buildLoadouts.selFunc(1, "B"); result.chosen = { build.treeTab.activeSpec, build.itemsTab.activeItemSetId }
+-- With a converted copy of the same name, the name is that one's.
+build.treeTab.specList[3] = new("PassiveSpec"):PassiveSpec(build, latestTreeVersion); build.treeTab.specList[3].title = "A"
+build.controls.buildLoadouts.selFunc(1, "A"); result.converted_chosen = build.treeTab.activeSpec
+result.lines = {}
+for _, line in ipairs({ "Non-Travel Attack Skills Repeat 2 additional Times", "Gain 2 Flask Charges when you deal a Critical Strike", "You can apply 2 additional Curses",
+	"Attack Skills fire 2 additional Projectiles while wielding a Claw or Dagger", "You can inflict +2 Hallowing Flames on Enemies",
+	"Inflict Withered for two seconds on Hit if there are 5 or fewer Withered Debuffs on Enemy", "Minions Hits ignore Enemy Physical Damage Reduction",
+	"40% increased Critical Strike Chance if you've Summoned a Totem in the past 8 seconds" }) do
+	local mods, extra = modLib.parseMod(line)
+	local value = mods and not extra and mods[1].value or "not read"
+	table.insert(result.lines, type(value) == "table" and value.mod.value or value)
+end
+-- An ascendancy is found again when other mods add theirs before it, and isn't mistaken for another when it is gone.
+if moddedData.version then
+	newBuild(); build.spec:SelectClass(3); build.spec:SelectAscendClass(#build.spec.curClass.classes)
+	local xml = { elem = "Spec" }; build.spec:Save(xml)
+	local classes = build.spec.curClass.classes
+	local function reopened() local spec = new("PassiveSpec"):PassiveSpec(build, moddedData.version); spec:Load(xml, "test"); return { spec.curAscendClassId, spec.curAscendClassName } end
+	local mine = #classes
+	table.insert(classes, mine, { id = "Another", name = "Another", startNodeId = classes[mine - 1].startNodeId })
+	result.ascendancies = { { mine }, reopened() }
+	table.remove(classes); table.insert(result.ascendancies, reopened()); table.remove(classes); table.insert(classes, main.tree[moddedData.version].ascendNameMap.Tester.ascendClass)
+end
+-- A jewel in a socket nobody knows doesn't stop an import.
+do
+	newBuild()
+	local jewel = { inventoryId = "PassiveJewels", x = 60, y = 0, frameType = 2, name = "Lost Eye", typeLine = "Cobalt Jewel", id = "1", properties = {}, explicitMods = {} }
+	local ok, _, unplaced = pcall(LE.ApplyImport, build.importTab, { class = "Witch", level = 50, league = "Standard", equipment = {}, jewels = { jewel }, passives = { hashes = {}, hashes_ex = {} } }, { tree = true, items = true })
+	result.unplaced = { ok, unplaced, build.spec.curClassName, LE.DescribeImport({}, {}, unplaced):find("Lost Eye", 1, true) ~= nil }
+end
+-- A link has no version of the server's changes.
+newBuild(); build.spec:SelectClass(3); build.spec:SelectAscendClass(#build.spec.curClass.classes)
+result.link = { #build.spec.curClass.classes }
+local link = build.spec:EncodeURL(treeVersions[build.spec.treeVersion].url)
+build.treeTab:OpenImportPopup(); local popup = main.popups[1].controls
+popup.name:SetText("Linked", true); popup.edit:SetText(link, true); popup.import.onClick()
+result.link = { build.spec.title, build.spec.treeVersion, build.spec.curClassName, build.spec.curSecondaryAscendClassId or 0 }
+local decode = common.classes.PassiveSpec.DecodePoePlannerURL
+common.classes.PassiveSpec.DecodePoePlannerURL = function(_, _, versionOnly) return versionOnly and "3_29" or nil end
+build.treeTab:OpenImportPopup(); popup = main.popups[1].controls
+popup.name:SetText("Planned", true); popup.edit:SetText("https://poeplanner.com/abc", true); popup.import.onClick()
+common.classes.PassiveSpec.DecodePoePlannerURL = decode
+result.planned = { build.spec.title, build.spec.treeVersion }
+result.vanity = #data.readLUT(4000, 61003, 1)
+-- Converting all trees asks for one version, and each keeps its form.
+newBuild()
+build.treeTab.specList[1] = new("PassiveSpec"):PassiveSpec(build, "3_28_ruthless"); build.treeTab.specList[2] = new("PassiveSpec"):PassiveSpec(build, "3_28")
+build.treeTab:SetActiveSpec(1)
+local target = moddedData.LatestLike("3_28_ruthless")
+result.converted = { target }
+for i = 1, 2 do build.treeTab:SetActiveSpec(i); build.treeTab:ConvertToVersion(target, true, false); table.insert(result.converted, build.treeTab.specList[i].treeVersion) end
+result.stays = moddedData.LatestLike("3_29_ruthless")
+io.stdout:write("\nRESULT ", require("dkjson").encode(result), "\n")
+'''
+
+
+def child(script=SCRIPT):
+    """Runs the script in its own process, whose environment and working directory are the program's."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_localexile import Lua
+    lua = Lua(RUNTIME)
+    os.chdir(ROOT / 'src')
+    lua.run("io.stdout:setvbuf('line')\n" + script)
+
+
+def program(snapshot):
+    with tempfile.TemporaryDirectory(prefix='evrybuild-modded-') as directory:
+        path = Path(directory) / 'modded.json'
+        if snapshot is not None: path.write_text(snapshot, encoding='utf-8')
+        run = subprocess.run([sys.executable, __file__, '--child'], capture_output=True, text=True, encoding='utf-8', errors='replace',
+            timeout=120, env=os.environ | {'EVRYBUILD_MODDED': str(path)})
+    lines = [line[7:] for line in run.stdout.splitlines() if line.startswith('RESULT ')]
+    if not lines: raise AssertionError((run.stdout + run.stderr)[-3000:])
+    return json.loads(lines[0])
+
+
+class Modded(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if os.name != 'nt': raise unittest.SkipTest('These checks use the Windows runtime DLLs.')
+        newer = json.dumps({**SNAPSHOT, 'format': 2})
+        empty = json.dumps({'format': 1, 'changed': {}, 'removed': {}, 'grants': {}})
+        with ThreadPoolExecutor(5) as pool:
+            cls.modded, cls.none, cls.empty, cls.broken, cls.newer = pool.map(program, (json.dumps(SNAPSHOT), None, empty, '{"format":', newer))
+
+    def test_the_modded_version_is_the_default(self):
+        self.assertEqual(('3_29_modded', '3.29 Modded', '3_29_modded'), tuple(self.modded[k] for k in ('latest', 'display', 'version')))
+        self.assertEqual(self.none['count'] + 1, self.modded['count'])
+
+    def test_a_changed_passive_that_another_mod_doubles(self):
+        self.assertEqual({'lines': ['+10 to maximum Life'], 'life': 10}, self.modded['passive'])
+
+    def test_converting_changes_the_tree_and_offers_the_way_back(self):
+        self.assertEqual({'gem': self.none['gem'], 'version': '3_29', 'passive': self.none['passive'], 'offered': True}, self.modded['stock'])
+        self.assertEqual({'gem': self.modded['gem'], 'version': '3_29_modded', 'passive': self.modded['passive'], 'offered': False}, self.modded['back'])
+
+    def test_gems_follow_the_tree_shown(self):
+        self.assertEqual({'cast': 0.5, 'level': 1}, self.modded['gem'])
+        self.assertEqual({'cast': 0.75, 'level': 70}, self.none['gem'])
+        self.assertEqual({'during': 0.75, 'after': self.modded['gem']}, self.modded['between'])
+
+    def test_converting_all_trees_keeps_their_forms(self):
+        self.assertEqual(['3_29_modded', '3_29_ruthless', '3_29_modded'], self.modded['converted'])
+        self.assertEqual(['3_29', '3_29_ruthless', '3_29'], self.none['converted'])
+        self.assertEqual('3_29_ruthless', self.none['stays'])
+
+    def test_a_removed_socket_keeps_its_slot_for_other_trees_and_a_bad_passive_is_left_out(self):
+        self.assertEqual({'tree': False, 'slot': True, 'broken': False}, self.modded['socket'])
+        self.assertEqual({'tree': True, 'slot': True, 'broken': False}, self.none['socket'])
+        self.assertTrue(self.modded['alone'])
+        self.assertNotIn('error', self.modded)
+
+    def test_bases_and_modifiers(self):
+        self.assertEqual({'min': 300, 'max': 400}, self.modded['base'])
+        self.assertEqual(self.none['damaged'], self.modded['damaged'])
+        self.assertEqual('+(200-210) to maximum Life', self.modded['roll'])
+        self.assertEqual('+(500-600) to maximum Mana', self.modded['new'])
+        self.assertEqual([4, 5], self.modded['limits'])
+        self.assertEqual((6, 4), (self.modded['graft'], self.none['graft']))
+        self.assertTrue(self.modded['controls'])
+
+    def test_what_mods_give_the_character(self):
+        stock, scion = self.none['scion'], self.modded['scion']
+        self.assertEqual(stock['speed'] + 0.2, scion['speed'])
+        self.assertEqual(stock['life'] + scion['str'] - scion['str'] // 2, scion['life'])
+        self.assertGreater(scion['shield'], stock['shield'])
+        self.assertGreater(self.modded['witch'], self.none['witch'] + 1000 - 1)
+
+    def test_new_ascendancies_and_uniques(self):
+        self.assertEqual('Witch', self.modded['ascendancy'])
+        self.assertIn('Test Band', self.modded['unique'])
+        self.assertIn('+(30-40) to maximum Life', self.modded['unique'])
+        self.assertEqual(2, self.modded['alsoGrant'])
+
+    def test_every_skill_set_gets_the_requirements_of_the_version(self):
+        self.assertEqual(self.none['gem']['level'], self.modded['otherSet'])
+
+    def test_a_modded_build_without_the_changes_is_told(self):
+        self.assertEqual(['3_29_modded', ''], self.modded['opened'])
+        self.assertEqual(['3_29', 'Modded Passive Tree'], self.modded['openedWithout'])
+
+    def test_a_failed_import_changes_nothing(self):
+        for result in (self.none, self.modded):
+            self.assertEqual([[False, 'Nobody', 1], [False, 'Tester', 1]], result['kept'])
+            self.assertEqual(['3_29_ruthless', 'Occultist'], result['ruthless'])
+
+    def test_a_skill_without_its_cooldown_is_calculated(self):
+        for result in (self.none, self.modded):
+            self.assertTrue(all(isinstance(life, (int, float)) for life in result['cries']), result['cries'])
+
+    def test_a_new_ascendancy_without_a_colour_can_be_drawn(self):
+        self.assertEqual('ffffff', self.modded['colour'])
+
+    def test_a_unique_gets_its_changed_roll_back_from_a_foulborn_one(self):
+        self.assertTrue(any('90%' in line for line in self.modded['restored']), self.modded['restored'])
+
+    def test_a_file_held_for_a_moment_is_no_change(self):
+        self.assertEqual([False, False, False, False, True], self.modded['held'])
+
+    def test_a_passive_of_cluster_jewels_can_be_put_on_the_tree(self):
+        self.assertEqual([50904], self.modded['fromCluster'])
+
+    def test_an_affix_that_does_something_else_is_a_line_of_its_own(self):
+        kept = ['+110 to maximum Life', '8% increased maximum Life']
+        own = ['Cannot be Frozen', '10% increased Attack Speed', '-50 to maximum Life']
+        self.assertEqual([sorted(kept + [line]) for line in own for _ in range(2)], self.modded['crafted'])
+
+    def test_converting_leaves_an_ascendancy_of_a_mod_behind(self):
+        self.assertEqual(['3_29', 0, 'None'], self.modded['leftBehind'])
+
+    def test_new_bases_of_classes_that_share_a_type(self):
+        self.assertEqual({'New '+name: kind for (name, _), kind in zip(NEW_BASES, (['Flask', 'Life'], ['Flask', 'Mana'], ['Flask', 'Hybrid'], ['Flask', 'Utility'],
+            ['One Handed Sword'], ['One Handed Sword', 'Thrusting'], ['Dagger'], ['Dagger', 'Rune Dagger'], ['Staff'], ['Staff', 'Warstaff'],
+            ['Jewel', 'Abyss'], ['Jewel', 'Charm']))}, self.modded['newBases'])
+
+    def test_a_roll_from_zero_is_worded_like_its_other_values(self):
+        self.assertEqual('+(0-10) to maximum Life', self.modded['fromZero'])
+
+    def test_implicits_can_be_added(self):
+        for program in (self.modded, self.none): self.assertEqual([True, True], program['implicits'])
+
+    def test_a_link_with_a_mastery_that_was_taken_out(self):
+        self.assertEqual(([True, False], [True, True]), (self.modded['masteryLink'], self.none['masteryLink']))
+
+    def test_a_retired_stat_is_only_the_games_own_to_word(self):
+        own, game = self.modded['retired']
+        self.assertIn('TestOwn', own); self.assertIn('Leeched as Life', game)
+
+    def test_changed_modifiers_are_listed_by_their_lines(self):
+        self.assertIs(True, self.modded['byLines'])
+
+    def test_crafting_adds_up_decimals(self):
+        self.assertEqual([True, '+44 to maximum Energy Shield', 'Regenerate 1.4% of Energy Shield per second'], self.none['summed'])
+
+    def test_a_unique_on_another_base(self):
+        self.assertEqual({"Kaom's Sign": ['Gold Ring, (6-15)% increased Rarity of Items found, +(5-6) to maximum Mana, +(10-20) to Strength'],
+            'Call of the Brotherhood': ['Two-Stone Ring, +(20-30) to maximum Life'], 'Duskdawn': ['Maelstrom Staff, +7 to maximum Life'],
+            'Beacon of Madness': ['Two-Toned Boots (Evasion/Energy Shield), +(1-2) to maximum Mana, +(10-20) to Dexterity, +(500-600) to maximum Life',
+                'Two-Toned Boots (Armour/Evasion), +(1-2) to maximum Mana, +(10-20) to Strength, +(500-600) to maximum Life']}, self.modded['moved'])
+
+    def test_a_unique_keeps_the_choices_only_evrybuild_knows(self):
+        self.assertEqual([294, '+(15-20) to all Attributes', 1, True, True], self.modded['dragonfang'])
+        self.assertEqual(2, self.modded['emblems'])
+
+    def test_tinctures_and_the_first_quivers_change(self):
+        base = self.modded['tincture']
+        self.assertEqual([4, 0.7], base[:2])
+        self.assertIn('(140-200)% increased Critical Strike Chance', base[2])
+        self.assertEqual('+(100-120) to Dexterity', base[3])
+        self.assertIn('(26-34)%', base[4])
+        self.assertTrue(any('40% reduced Enemy Stun Threshold' in line for line in self.modded['Mightblood Ire']), self.modded['Mightblood Ire'])
+        self.assertIn('(40-50)% reduced Mana Burn rate', self.modded['Mightblood Ire'])
+
+    def test_the_class_of_a_pure_talent_line_and_the_choices_of_a_pearl_stay(self):
+        self.assertIn('Ranger: 9% increased Movement Speed', self.modded['Pure Talent'])
+        self.assertFalse([line for line in self.modded['Pure Talent'] if line == '9% increased Movement Speed'])
+        self.assertEqual([656, 1, 4, True], self.modded['pearlChanged'])
+
+    def test_a_renamed_passive_is_still_granted_by_items(self):
+        self.assertEqual([True, ['Constitution'], True], self.none['renamed'])
+        self.assertEqual([True, ['Iron Constitution'], True], self.modded['renamed'])
+
+    def test_an_import_stays_on_its_tree(self):
+        self.assertEqual([1, 1], self.modded['active'])
+        self.assertEqual([1, 1], self.none['active'])
+
+    def test_a_jewel_counts_only_where_its_passive_is_a_socket(self):
+        self.assertEqual([[True, False, True], [False, True, False]], self.modded['sockets'])
+        self.assertEqual(0, self.modded['pearl'])
+
+    def test_changing_to_a_tree_without_the_ascendancy_and_back(self):
+        self.assertEqual(['3_29_ruthless None', '3_29_modded Tester', '3_29_ruthless None', '3_29_modded Tester', '3_29_ruthless None'], self.modded['away'])
+        self.assertEqual(62001, self.modded['start'])
+        self.assertEqual([False, '3_29_ruthless'], self.modded['refused'])
+
+    def test_an_ascendancy_a_mod_replaced(self):
+        self.assertEqual([['3_29', 'Necromancer']], self.none['replaced'])
+        self.assertEqual([['3_29_modded', 'Bonecaller'], ['3_29_ruthless', 'Necromancer'], ['3_29', 'Necromancer'], ['3_29_ruthless', 'Necromancer']], self.modded['replaced'])
+
+    def test_loadouts_of_a_build_of_the_bundled_version_stay(self):
+        for result in (self.none, self.modded):
+            self.assertEqual(['A', 'B'], result['loadouts'])
+            self.assertEqual([2, 2], result['chosen'])
+        self.assertEqual((1, 3), (self.none['converted_chosen'], self.modded['converted_chosen']))
+
+    def test_lines_that_mods_multiply(self):
+        self.assertEqual([2, 200, 2, 2, 2, True, 100, 40], self.none['lines'])
+
+    def test_a_link_opens_with_the_changes(self):
+        self.assertEqual(['Linked', '3_29', 'Witch', 0], self.none['link'])
+        self.assertEqual(['Linked', '3_29_modded', 'Witch', 0], self.modded['link'])
+
+        self.assertEqual(['Planned', '3_29'], self.none['planned'])
+        self.assertEqual(['Planned', '3_29_modded'], self.modded['planned'])
+
+    def test_an_ascendancy_is_found_by_its_id(self):
+        (mine,), moved, gone = self.modded['ascendancies']
+        self.assertEqual([mine + 1, 'Tester'], moved)
+        self.assertEqual([0, 'None'], gone)
+
+    def test_a_jewel_in_an_unknown_socket_is_left_out(self):
+        for result in (self.none, self.modded):
+            self.assertEqual([True, ['Lost Eye'], 'Witch', True], result['unplaced'])
+
+    def test_a_new_passive_is_nothing_to_glorious_vanity(self):
+        self.assertEqual(0, self.modded['vanity'])
+
+    def test_the_mod_cache_is_made_without_the_changes(self):
+        with tempfile.TemporaryDirectory(prefix='evrybuild-modded-') as directory:
+            path = Path(directory) / 'modded.json'
+            path.write_text(json.dumps(SNAPSHOT), encoding='utf-8')
+            # The first tree is read after the changes would be; that is as far as this has to go.
+            script = ('local open = io.open; io.open = function(path, mode) if tostring(path):find("TreeData") then '
+                'io.stdout:write("\\nRESULT ", moddedData.version and 1 or 0, "\\n"); io.stdout:flush(); os.exit(0) end return open(path, mode) end\n'
+                'dofile("HeadlessWrapper.lua")')
+            run = subprocess.run([sys.executable, __file__, '--child', script], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120,
+                env=os.environ | {'EVRYBUILD_MODDED': str(path), 'REGENERATE_MOD_CACHE': '1'})
+        self.assertIn('RESULT 0', run.stdout.splitlines(), (run.stdout + run.stderr)[-1500:])
+
+    def test_imported_modifiers_are_worded(self):
+        item = self.modded['item']
+        self.assertEqual(['+555 to maximum Mana', {'description': '+205 to maximum Life', 'flags': {'fractured': True}}, '+1 to Level'], item['explicitMods'])
+        self.assertEqual([f'Has an effect of its own ({name})' for name in ('TestEffect', 'TestOther', 'TestThird', 'TestBare')], item['enchantMods'])
+        self.assertEqual('3_29_modded', self.modded['imported'])
+
+    def test_a_class_no_tree_has_is_named(self):
+        self.assertIn('Nobody', self.modded['unknown'])
+        self.assertIn('evryBuild Sync', self.none['unknown'])
+
+    def test_small_passives_of_other_cluster_sizes_work_but_are_not_offered(self):
+        self.assertTrue(self.none['otherSize'])
+        self.assertFalse(self.none['listed'])
+
+    def test_nothing_changes_without_changes(self):
+        self.assertEqual('3_29', self.none['latest'])
+        self.assertNotIn('error', self.none)
+        self.assertEqual(self.none, self.empty)
+
+    def test_a_file_that_cannot_be_read_is_told_and_ignored(self):
+        for result in (self.broken, self.newer):
+            self.assertTrue(result.pop('error'))
+            self.assertEqual(self.none, result)
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['--child']: child(*sys.argv[2:])
+    else: unittest.main()

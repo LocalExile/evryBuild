@@ -6,15 +6,19 @@ sealed class ItemCatalog
     readonly Lazy<Dictionary<int, GemType>> gems;
     readonly Lazy<Dictionary<int, BaseDefences>> defences;
     public ModCatalog Mods { get; }
-    public ItemCatalog(string folder)
+    /// <summary>The game's own, whose ranges PoB's texts have.</summary>
+    public ModCatalog GameMods { get; }
+    /// <summary>What the server's mods changed, which the rows here have then. Null: the game's own rows.</summary>
+    public ModdedMods? Modded { get; }
+    public ItemCatalog(string folder, ModdedMods? modded = null)
     {
-        Mods = new(folder); rows = new(() => Load(folder, Mods));
+        Modded = modded; GameMods = new(folder); Mods = modded is null ? GameMods : new(folder, modded: modded); rows = new(() => Load(folder, Mods, modded));
         gems = new(() => LoadGems(folder, false)); defences = new(() => LoadDefences(folder));
     }
     public string? Error => rows.Value.Error;
     public IReadOnlyList<BaseType> All => rows.Value.Rows;
     public GemType? Gem(BaseType type) => gems.Value.GetValueOrDefault(type.Row);
-    public BaseDefences? Defences(BaseType type) => defences.Value.TryGetValue(type.Row, out var value) ? value : null;
+    public BaseDefences? Defences(BaseType type) => Modded?.Bases.GetValueOrDefault(type.Id)?.Defences is { } own ? own : defences.Value.TryGetValue(type.Row, out var value) ? value : null;
     public IEnumerable<int> GemEffects(Item gem)
     {
         var type = All.FirstOrDefault(t => t.Hash == gem.TypeHash);
@@ -35,6 +39,9 @@ sealed class ItemCatalog
 
         /// <summary>BaseItemTypes ModDomain: the Mods.dat Domain its affixes come from (1 items, 2 flasks, …).</summary>
         public int ModDomain { get; init; } = 1;
+
+        /// <summary>The game's name, where a mod of the server gave it another one.</summary>
+        public string? GameName { get; init; }
 
         /// <summary>Its ItemClasses row (-1 unknown): the worn item's weapon type the client checks skills against is this
         /// row + 1 (11-skills.md "Weapon restrictions").</summary>
@@ -193,7 +200,7 @@ sealed class ItemCatalog
         }
         return result;
     }
-    private static (List<BaseType>, string?) Load(string folder, ModCatalog mods)
+    private static (List<BaseType>, string?) Load(string folder, ModCatalog mods, ModdedMods? modded)
     {
         using var basesDoc = ClientData.TryReadTable(folder, "BaseItemTypes");
         using var visualsDoc = ClientData.TryReadTable(folder, "ItemVisualIdentity");
@@ -265,6 +272,7 @@ sealed class ItemCatalog
                 ClassRow = r.GetProperty("ItemClassesKey") is { ValueKind: JsonValueKind.Number } cr ? cr.GetInt32() : -1,
             });
         }
+        if (modded is not null) rows = [.. rows.Select(type => modded.Apply(type, mods))];
         return (rows, null);
     }
 }

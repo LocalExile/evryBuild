@@ -330,6 +330,7 @@ class IntegrationTests(unittest.TestCase):
             function tab:ImportItemsAndSkills(character, clearItems, clearSkills, ignoreSwap)
                 calls.items={name=character.name, clearItems=clearItems, clearSkills=clearSkills, ignoreSwap=ignoreSwap}
             end
+            function tab:TreeVersionOf() return "3_29" end
             function tab:ImportPassiveTreeAndJewels(character, clearJewels)
                 calls.tree={overrides=character.passives.skill_overrides, clearJewels=clearJewels}
             end
@@ -366,8 +367,15 @@ class IntegrationTests(unittest.TestCase):
             c.import.onClick(); assert(#workers==0 and c.results.buf:find('choose a character',1,true))
             c.database:SetText('C:/server/data/characters.db'); c.account:SetText('Alice'); c.inspect.onClick()
             launch.subScripts[1].callback('{"ok":true,"accounts":["Alice"],"characters":[{"name":"Witch","level":90,"league":"Standard"}]}')
+            local kept=M.ReadPreferences(userPath..'LocalExile.json')
+            assert(kept.database=='C:/server/data/characters.db' and kept.account=='', 'a database that was read is remembered')
             c.tree.state=false; c.items.state=false; c.import.onClick()
             assert(#workers==1 and c.results.buf:find('Tick the passive tree',1,true))
+            -- What an import saved since the dialog opened stays.
+            M.SavePreferences(userPath..'LocalExile.json',{database='C:/other.db',dataFolder='',account='Alice',league='Standard'})
+            c.inspect.onClick(); launch.subScripts[2].callback('{"ok":true,"accounts":["Alice"],"characters":[]}')
+            kept=M.ReadPreferences(userPath..'LocalExile.json')
+            assert(kept.database=='C:/server/data/characters.db' and kept.account=='Alice', 'the newest preferences are kept')
         ''')
 
     def test_import_reports_a_character_pob_cannot_take(self):

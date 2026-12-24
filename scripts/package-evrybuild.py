@@ -39,7 +39,8 @@ APPLICATION_FILES = {"Launch.lua", "LaunchServer.lua", "GameVersions.lua", "Upda
 REQUIRED_OUTPUTS = {EXE, "Launch.lua", "GameVersions.lua", "Modules/Main.lua", "Classes/ImportTab.lua",
                     "Modules/LocalExile.lua", "LICENSE.md", "help.txt", "changelog.txt", "lua51.dll",
                     "SimpleGraphic.dll", "lcurl.dll", "libcurl.dll", "zlib1.dll", "lua/dkjson.lua", "lua/base64.lua",
-                    "Modules/LocalExileNative.lua", "LocalExile/evryBuild.Export.exe", "README.md", "docs/LocalExile.md",
+                    "Modules/LocalExileNative.lua", "Modules/ModdedData.lua",
+                    "Data/StatDescriptions/passive_skill_stat_descriptions.lua", "LocalExile/evryBuild.Export.exe", "README.md", "docs/LocalExile.md",
                     "docs/images/localexile-export.png", "docs/images/localexile-export-dialog.png"}
 
 
@@ -166,7 +167,8 @@ def application_files(source: Path) -> tuple[str, dict[Path, Path]]:
         add(input_path, output)
 
     # Fork-owned files are intentionally not generated into upstream's update manifest.
-    for module in (Path("Modules/LocalExile.lua"), Path("Modules/LocalExileNative.lua")):
+    for module in (Path("Modules/LocalExile.lua"), Path("Modules/LocalExileNative.lua"), Path("Modules/ModdedData.lua"),
+                   Path("Data/StatDescriptions/passive_skill_stat_descriptions.lua")):
         if module.as_posix().casefold() not in names:
             add(Path("src") / module, module)
     for document in (Path("README.md"), Path("docs/LocalExile.md"), Path("docs/images/localexile-export.png"),

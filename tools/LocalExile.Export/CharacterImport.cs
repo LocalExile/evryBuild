@@ -25,7 +25,7 @@ static class CharacterImport
         byte Fractured, bool Mirrored, bool Split, bool Synthesised, bool Foulborn, byte Influences, byte DefenceBaseRoll,
         int GemExperience, int GemVariant, IReadOnlyList<uint> Name, IReadOnlyList<SocketColour> Sockets,
         IReadOnlyList<byte> Links, IReadOnlyList<CharacterSaves.SavedMod> Mods, IReadOnlyDictionary<int, NativeItem> Socketed,
-        ushort Visual = 0, byte? AlternateQualityType = null);
+        ushort Visual = 0, byte? AlternateQualityType = null, string? CustomName = null);
     internal sealed record Placed(byte Inventory, byte X, byte Y, NativeItem Item);
     internal sealed record NativeCharacter(string Name, CharacterClass Class, int Level, string League, string? Ascendancy,
         string? AscendancyFamily, List<ushort> Passives, List<ushort> AscendancyNodes, Dictionary<ushort, ushort> Masteries,
@@ -62,7 +62,8 @@ static class CharacterImport
         var words = LoadWords(data, out var wordRows);
         var tree = new PassiveTree(data);
         var text = ModText.Embedded;
-        var context = new ItemContext(catalog, types, words, UniqueArt(data, wordRows), tree, text,
+        var modded = ModdedMods.Load(data);
+        var context = new ItemContext(catalog, types, words, UniqueArt(data, wordRows), tree, text, modded,
             LoadClusterThemes(data), LoadAlternateQualities(data), warnings);
 
         var equipment = new List<JsonObject>();
@@ -84,7 +85,7 @@ static class CharacterImport
             warnings.Add($"The character's {character.AscendancyFamily} ascendancy{(character.Ascendancy is { Length: > 0 } a ? $" ({a})" : "")} has no PoB 3.29 tree; imported as unascended {className}.");
         else if (character.Ascendancy is { Length: > 0 } ascendancy && !ascendancy.Equals("None", StringComparison.OrdinalIgnoreCase))
         {
-            var ascendancyNames = LoadAscendancyNames(data);
+            var ascendancyNames = LoadAscendancyNames(data, modded);
             if (ascendancyNames.Count == 0)
             {
                 className = ascendancy;
@@ -160,7 +161,7 @@ static class CharacterImport
     }
 
     sealed class ItemContext(ItemCatalog catalog, Dictionary<uint, ItemCatalog.BaseType> types, Dictionary<uint, string> words,
-        Dictionary<ushort, string> uniqueArt, PassiveTree tree, ModText text, IReadOnlyList<string> clusterThemes,
+        Dictionary<ushort, string> uniqueArt, PassiveTree tree, ModText text, ModdedMods modded, IReadOnlyList<string> clusterThemes,
         IReadOnlyList<CatalystRule> alternateQualities, List<string> warnings)
     {
         static readonly string[] Colours = ["", "R", "G", "B", "W", "A", "DV"];
@@ -185,6 +186,8 @@ static class CharacterImport
                 return null;
             }
             string baseName = PathOfBuildingBaseName(type);
+            // evryBuild has the values of a base a mod renamed under its new name.
+            if (modded.Bases.TryGetValue(type.Id, out var renamed) && renamed.Name != type.Name) type = type with { Name = baseName = renamed.Name };
             string uniqueName = item.Name.Count > 0 ? Word(item.Name[0]) : uniqueArt.GetValueOrDefault(item.Visual, "");
             string name = item.Rarity switch
             {
@@ -193,6 +196,9 @@ static class CharacterImport
                 ItemRarity.Rare => string.Concat(item.Name.Select(Word)),
                 _ => "",
             };
+            // A unique a mod added has a name the client's word list hasn't.
+            if (item.Rarity == ItemRarity.Unique && (item.Name.Count == 0 || Word(item.Name[0]).Length == 0) && !string.IsNullOrWhiteSpace(item.CustomName))
+                name = (item.Foulborn ? "Foulborn " : "") + item.CustomName;
             if (item.Rarity is ItemRarity.Rare or ItemRarity.Unique && name.Length == 0)
                 name = item.Rarity == ItemRarity.Unique ? "Unknown Unique" : "Imported Item";
             var json = new JsonObject
@@ -235,7 +241,9 @@ static class CharacterImport
                 IReadOnlyList<int> values = saved.Values;
                 if (mod is not null && catalyst is not null && mod.GrantedEffects == 0 && catalyst.Matches(saved.Section, mod))
                     values = [.. saved.Values.Select(v => (int)Math.Clamp(decimal.Truncate((decimal)v * (100 + item.Quality) / 100), int.MinValue, int.MaxValue))];
-                var lines = mod is null ? null : ClusterEnchants(mod, saved.Values, json) ?? Allocates(mod, saved.Values) ?? text.Render(mod, values);
+                var lines = mod is null ? null : ClusterEnchants(mod, saved.Values, json) ?? Allocates(mod, saved.Values);
+                if (lines is null && modded.Line(saved.Id, values) is { } own) lines = [own];
+                if (mod is not null) lines ??= text.Render(mod, values);
                 if (lines is null) { missing.Add(saved.Id); continue; }
                 foreach (string line in lines)
                 {
@@ -246,7 +254,7 @@ static class CharacterImport
                         case ModSection.Scourge: scourge.Add(line); break;
                         default:
                             var flags = new JsonObject();
-                            if (mod!.Domain == 9) flags["crafted"] = true;
+                            if (mod?.Domain == 9) flags["crafted"] = true;
                             else if (isFractured) flags["fractured"] = true;
                             if (saved.Id.StartsWith("Mutated", StringComparison.Ordinal)) flags["mutated"] = true;
                             explicits.Add(flags.Count == 0 ? line : new JsonObject { ["description"] = line, ["flags"] = flags });
@@ -345,10 +353,15 @@ static class CharacterImport
                 || mod.Stats[i].Id.StartsWith("unique_jewel_grants_notable_hash", StringComparison.Ordinal), -1);
             if (index < 0) return null;
             int hash = values[index] is >= short.MinValue and < 0 ? unchecked((ushort)values[index]) : values[index];
-            if (hash is < 1 or > ushort.MaxValue || tree.Find((ushort)hash) is not { } node) return [];
+            if (hash is < 1 or > ushort.MaxValue) return [];
+            if ((modded.Passives.GetValueOrDefault(hash) ?? tree.Find((ushort)hash)?.Name) is not { Length: > 0 } passive)
+            {
+                warnings.Add($"An item allocates passive {hash}, which this client's data doesn't have; it was left out.");
+                return [];
+            }
             string? template = text.Render(mod, values)?.FirstOrDefault(l => l.StartsWith("Allocates ", StringComparison.Ordinal));
-            return [template is null ? "Allocates " + node.Name
-                : System.Text.RegularExpressions.Regex.Replace(template, @"^Allocates [+-]?\d+", "Allocates " + node.Name)];
+            return [template is null ? "Allocates " + passive
+                : System.Text.RegularExpressions.Regex.Replace(template, @"^Allocates [+-]?\d+", "Allocates " + passive)];
         }
 
         static JsonObject Property(string name, string value) =>
@@ -414,7 +427,7 @@ static class CharacterImport
         return result;
     }
 
-    static Dictionary<string, string> LoadAscendancyNames(string data)
+    static Dictionary<string, string> LoadAscendancyNames(string data, ModdedMods modded)
     {
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         using var doc = ClientData.TryReadTable(data, "Ascendancy");
@@ -427,6 +440,8 @@ static class CharacterImport
             if (id.Length > 0) map.TryAdd(id, name);
             map.TryAdd(name, name);
         }
+        // A mod can bring one back under another's id: the Raider for the Warden.
+        foreach (var (id, name) in modded.Ascendancies) map[id] = map[name] = name;
         return map;
     }
 
@@ -605,7 +620,7 @@ static class CharacterImport
                     [.. Longs(Column(r, "sockets") as string).Select(v => (SocketColour)(byte)v)],
                     [.. Longs(Column(r, "links") as string).Select(v => (byte)v)],
                     mods.GetValueOrDefault(id) ?? [], new Dictionary<int, NativeItem>(), (ushort)Long(r, "visual"),
-                    Column(r, "alternate_quality_type") is long aq and >= 0 and <= byte.MaxValue ? (byte)aq : null);
+                    Column(r, "alternate_quality_type") is long aq and >= 0 and <= byte.MaxValue ? (byte)aq : null, Column(r, "custom_name") as string);
                 rows[id] = (parent, inventory, (int)Long(r, "ord"), (byte)Long(r, "x"), (byte)Long(r, "y"), r["role"] as string ?? "", item);
             }
         }
@@ -696,7 +711,8 @@ static class CharacterImport
             [.. UintArray(Get(item, "Name"))], sockets,
             Get(item, "Links") is { ValueKind: JsonValueKind.Array } links ? [.. links.EnumerateArray().Select(l => (byte)l.GetInt32())] : [],
             mods, socketed, (ushort)Number(item, "Visual"),
-            Get(item, "AlternateQualityType") is { ValueKind: JsonValueKind.Number } aq && aq.TryGetInt64(out long aqv) && aqv is >= 0 and <= byte.MaxValue ? (byte)aqv : null);
+            Get(item, "AlternateQualityType") is { ValueKind: JsonValueKind.Number } aq && aq.TryGetInt64(out long aqv) && aqv is >= 0 and <= byte.MaxValue ? (byte)aqv : null,
+            Get(item, "CustomName") is { ValueKind: JsonValueKind.String } custom ? custom.GetString() : null);
     }
 
     // ---- Small readers ----

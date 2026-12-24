@@ -7695,7 +7695,7 @@ skills["FlamethrowerTrap"] = {
 		local t_insert = table.insert
 		local s_format = string.format
 
-		local duration = output.Duration
+		local duration = output.Duration or 0
 		local cooldown = output.TrapCooldown
 		local averageActiveTraps = duration / cooldown
 		output.AverageActiveTraps = averageActiveTraps
@@ -7812,7 +7812,7 @@ skills["FlamethrowerTrapAltX"] = {
 		local t_insert = table.insert
 		local s_format = string.format
 
-		local duration = output.Duration
+		local duration = output.Duration or 0
 		local cooldown = output.TrapCooldown
 		local averageActiveTraps = duration / cooldown
 		output.AverageActiveTraps = averageActiveTraps

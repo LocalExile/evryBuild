@@ -214,6 +214,10 @@ function ItemsTabClass:ItemsTab(build)
 			t_insert(socketOrder, node)
 		end
 	end
+	-- Trees without the changes of a server's mods still have the sockets those took away.
+	for _, id in ipairs(build.latestTree.formerSockets or { }) do
+		t_insert(socketOrder, { id = id })
+	end
 	table.sort(socketOrder, function(a, b)
 		return a.id < b.id
 	end)
@@ -718,7 +722,7 @@ holding Shift will put it in the second.]])
 	end)
 
 	-- Section: Affix Selection
-	local maxModCount = 9
+	local maxModCount = math.max(9, moddedData.maxAffixes)
 	self.controls.displayItemSectionAffix = new("Control"):Control({ "TOPLEFT", self.controls.craftingSortingLabel, "BOTTOMLEFT", true }, { 0, function()
 		if self.controls.craftingSortingLabel.shown() then
 			return 8
@@ -1698,7 +1702,9 @@ function ItemsTabClass:UpdateSockets()
 	-- Build a list of active sockets
 	local activeSocketList = { }
 	for nodeId, slot in pairs(self.sockets) do
-		if self.build.spec.allocNodes[nodeId] then
+		-- A LocalExile server's mods can have made another version's passive a socket.
+		local node = self.build.spec.allocNodes[nodeId]
+		if node and node.type == "Socket" then
 			t_insert(activeSocketList, nodeId)
 			slot.inactive = false
 		else

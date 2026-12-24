@@ -216,7 +216,41 @@ function ImportTabClass:Draw(viewPort, inputEvents)
 	self:DrawControls(viewPort)
 end
 
+---The tree version a character's class or ascendancy is in, and its name there. Fails when there is none.
+function ImportTabClass:TreeVersionOf(charData)
+	local ruthless = charData.league:match("Ruthless") and "_ruthless" or ""
+	local class = charData.class
+	-- Alternate trees don't have an identifier, so we're forced to look up something that is unique to that tree
+	-- Hopefully this changes, because it's totally unmaintainable
+	local function find(treeVersion, id)
+		local tree = isValueInTable(treeVersionList, treeVersion) and main:LoadTree(treeVersion)
+		if not tree then return end
+		if tree.classNameMap[class] then return class end
+		local entry = tree.ascendNameMap[id or class]
+		return entry and (id or entry.ascendClass.name == class) and entry.ascendClass.name
+	end
+	local treeVersion, name
+	for _, version in ipairs(ruthless == "" and { latestTreeVersion, baseTreeVersion, baseTreeVersion.."_alternate" } or { baseTreeVersion..ruthless, baseTreeVersion..ruthless.."_alternate" }) do
+		treeVersion, name = version, find(version)
+		if name then break end
+	end
+	if not name and ruthless ~= "" then
+		-- One a server's mod changed is the game's own in the Ruthless tree.
+		local changed = main:LoadTree(latestTreeVersion).ascendNameMap[class]
+		treeVersion = baseTreeVersion..ruthless
+		name = changed and changed.ascendClass.id and find(treeVersion, changed.ascendClass.id)
+	end
+	data.setJewelRadiiGlobally(self.build.spec.treeVersion)
+	if not name then
+		error("no "..treeVersions[baseTreeVersion].display..(ruthless ~= "" and " Ruthless" or "").." passive tree has the class "..class
+			..(moddedData.version and "" or ".\nIf a mod of your server adds it, install the mod evryBuild Sync and restart evryBuild"), 0)
+	end
+	return treeVersion, name
+end
+
 function ImportTabClass:ImportPassiveTreeAndJewels(charData, deleteJewels)
+	-- First: it fails for a class that no tree has, before anything of the build is replaced.
+	local treeVersion, className = self:TreeVersionOf(charData)
 	local charPassives = copyTable(charData.passives)
 
 	-- fix table keys being strings
@@ -252,23 +286,6 @@ function ImportTabClass:ImportPassiveTreeAndJewels(charData, deleteJewels)
 	self.build.itemsTab:PopulateSlots()
 	self.build.itemsTab:AddUndoState()
 
-	-- Alternate trees don't have an identifier, so we're forced to look up something that is unique to that tree
-	-- Hopefully this changes, because it's totally unmaintainable
-	local function isAscendancyInTree(className, treeVersion)
-		local classes = main.tree[treeVersion].classes
-		for _, class in pairs(classes) do
-			if class.name == className then
-				return true
-			end
-			for i = 0, #class.classes do
-				local ascendClass = class.classes[i]
-				if ascendClass.name == className then
-					return true
-				end
-			end
-		end
-	end
-
 	local alternateAscendancyId
 	if charPassives.alternate_ascendancy then
 		-- oauth responses have bloodline names
@@ -284,16 +301,14 @@ function ImportTabClass:ImportPassiveTreeAndJewels(charData, deleteJewels)
 	end
 	-- Character import uses current GGG cluster hashes.
 	self.build.spec.clusterHashFormatVersion = 2
-	local ruthlessSuffix = charData.league:match("Ruthless") and "_ruthless" or ""
-	local phreciaSuffix = isAscendancyInTree(charData.class, latestTreeVersion) and "" or "_alternate"
-	self.build.spec:ImportFromNodeList(charData.class,
+	self.build.spec:ImportFromNodeList(className,
 		nil,
 		nil,
 		alternateAscendancyId,
 		charPassives.hashes,
 		skillOverrides,
 		masteries,
-		latestTreeVersion .. ruthlessSuffix .. phreciaSuffix
+		treeVersion
 		)
 	self.build.treeTab:SetActiveSpec(self.build.treeTab.activeSpec)
 	self.build.spec:BuildClusterJewelGraphs()
@@ -585,7 +600,8 @@ local slotMap = { ["Weapon"] = "Weapon 1", ["Offhand"] = "Weapon 2", ["Weapon2"]
 function ImportTabClass:ImportItem(itemData, slotName, ignoreWeaponSwap, itemSetId)
 	if not slotName then
 		if itemData.inventoryId == "PassiveJewels" then
-			slotName = "Jewel "..self.build.latestTree.jewelSlots[itemData.x + 1]
+			local socket = self.build.latestTree.jewelSlots[itemData.x + 1]
+			slotName = socket and "Jewel "..socket
 		elseif itemData.inventoryId == "Flask" then
 			slotName = "Flask "..(itemData.x + 1)
 		elseif not (ignoreWeaponSwap and (itemData.inventoryId == "Weapon2" or itemData.inventoryId == "Offhand2")) then

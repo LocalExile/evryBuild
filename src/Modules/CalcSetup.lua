@@ -495,6 +495,10 @@ function calcs.initEnv(build, mode, override, specEnv)
 
 	-- environment variables
 	local override = override or { }
+	moddedData:UseVersion((override.spec or build.spec).treeVersion)
+	if moddedData.version and not override.spec then
+		build.skillsTab:UpdateGemRequirements(build.spec.treeVersion)
+	end
 	local modDB = nil
 	local enemyDB = nil
 	local classStats = nil
@@ -601,6 +605,7 @@ function calcs.initEnv(build, mode, override, specEnv)
 
 	if not cachedPlayerDB then
 		-- Initialise modifier database with base values
+		moddedData:AddCharacterStats(env, modDB)
 		for _, stat in pairs({"Str","Dex","Int"}) do
 			modDB:NewMod(stat, "BASE", classStats["base_"..stat:lower()], "Base")
 		end
@@ -857,7 +862,7 @@ function calcs.initEnv(build, mode, override, specEnv)
 			end
 			if slot.nodeId then
 				-- Slot is a jewel socket, check if socket is allocated
-				if not env.allocNodes[slot.nodeId] then
+				if not env.allocNodes[slot.nodeId] or env.allocNodes[slot.nodeId].type ~= "Socket" then
 					goto continue
 				elseif item then
 					if item.jewelData then
@@ -1113,7 +1118,7 @@ function calcs.initEnv(build, mode, override, specEnv)
 					if item.rarity == "UNIQUE" or item.rarity == "RELIC" then env.itemModDB.multipliers["UniqueAbyssJewels"] = (env.itemModDB.multipliers["UniqueAbyssJewels"] or 0) + 1 end
 					env.itemModDB.multipliers[item.baseName:gsub(" ","")] = (env.itemModDB.multipliers[item.baseName:gsub(" ","")] or 0) + 1
 				end
-				if item.type == "Shield" and env.allocNodes[45175] and env.allocNodes[45175].dn == "Necromantic Aegis" then
+				if item.type == "Shield" and env.allocNodes[45175] and env.allocNodes[45175].dn == (env.spec.tree.keystoneMap["Necromantic Aegis"] or { dn = "Necromantic Aegis" }).dn then
 					-- Special handling for Necromantic Aegis
 					env.aegisModList = new("ModList"):ModList()
 					for _, mod in ipairs(srcList) do

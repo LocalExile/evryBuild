@@ -7,6 +7,7 @@ Run from the evryBuild source root on Windows with .NET 10 SDK, PowerShell and P
 dotnet test tests/LocalExile.Export.Tests
 python tests/evrybuild/test_localexile.py -v
 python tests/evrybuild/test_exporter.py -v
+python tests/evrybuild/test_modded.py -v
 python tests/evrybuild/test_parity.py -v
 python -m unittest discover -s scripts -p test_package_evrybuild.py -v
 ```
@@ -15,6 +16,7 @@ The parser tests retain the bounded XML/zlib and active-set regression suite.
 Lua tests use the actual bundled LuaJIT runtime, test the database dialog and preview guard,
 compile application modules, confirm all HTTP transports remain disabled, and start the self-contained exporter
 through the actual Windows pipe bridge without a shell.
+`test_modded.py` loads the whole planner with a small file of the server mod evryBuild Sync, with none, and with damaged ones.
 The SQLite tests use synthetic game tables and temporary databases for read-only preview,
 atomic creation, account/slot/name checks, duplicate and legacy refusal, failed-save rollback,
 SQLite online backup and retention/reporting of an unknown passive effect.
@@ -39,7 +41,7 @@ To test with the AppImage's own Wine, extract the AppImage (`--appimage-extract`
 running Gateway are skipped: Wine does not list Linux connections in Windows' TCP table, so the exporter cannot see the
 Gateway there (see the setup guide).
 
-`test_localexile.py` and `test_updater.py` load the Windows runtime DLLs, so they need a Windows Python. On Linux,
+`test_localexile.py`, `test_modded.py` and `test_updater.py` load the Windows runtime DLLs, so they need a Windows Python. On Linux,
 extract Python's Windows embeddable package (`python-3.12.x-embed-amd64.zip` from python.org) and run them with Wine
 from the repository root, for example `wine ../python-embed/python.exe tests/evrybuild/test_updater.py -v`.
 The test reads that data/build, but still exports only into its temporary test database.

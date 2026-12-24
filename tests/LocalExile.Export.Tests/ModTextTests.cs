@@ -48,6 +48,7 @@ public sealed class ModTextTests : IDisposable
             Row(8, "ManaReservation", 2, 1, (4, -5, -3)),
             Row(9, "SpellSuppression150", 2, 1, (5, 9, 10)),
             Row(10, "FlaskImmunity", 2, 2, (5, 6, 8)),
+            Row(11, "FixedLife", 3, 1, (5, 1000, 1000)),
         }));
         mods = new ModCatalog(folder);
     }
@@ -66,6 +67,7 @@ public sealed class ModTextTests : IDisposable
         ["CrossLife"] = ["Grants Level 1 Ward"],
         ["ManaReservation"] = ["(6-10)% increased Mana Reservation Efficiency of Skills"],
         ["SpellSuppression150"] = ["+(13-15)% chance to Suppress Spell Damage"],
+        ["FixedLife"] = ["+1000 to total Life"],
         ["FlaskImmunity"] = ["Grants Immunity to Bleeding for (6-8) seconds if used while Bleeding", "Grants Immunity to Corrupted Blood for (6-8) seconds if used while affected by Corrupted Blood"],
     });
 
@@ -84,12 +86,57 @@ public sealed class ModTextTests : IDisposable
     }
 
     [Fact]
+    public void A_uniques_own_modifiers_come_before_a_hybrid_of_the_same_lines()
+    {
+        var found = Text.Resolve([new(ModSection.Explicit, "+900 to Armour"), new(ModSection.Explicit, "+65 to maximum Energy Shield")], Armour,
+            Rare with { Rarity = ItemRarity.Unique }, mods, own: new HashSet<string> { "LocalArmour" });
+        Assert.Equal("LocalArmour", Id(Assert.Single(found)));
+    }
+
+    [Fact]
+    public void A_unique_on_another_base_has_the_modifiers_of_its_only_variant()
+    {
+        string data = Directory.CreateDirectory(Path.Combine(folder, "mods", "evrybuildsync")).FullName;
+        File.WriteAllText(Path.Combine(data, "modded.json"), """
+            {"format":1,"changed":{"uniques":{"Moved":{"name":"Moved","base":"Elsewhere","implicits":[{"id":"Leech","stats":[]}],"mods":[{"id":"UniqueLife","stats":[["life",80,90]]}],
+                "variants":[{"name":"","base":"BASE","mods":[{"id":"CrossLife","stats":[]}],"implicits":[]}]}}}}
+            """.Replace("BASE", Ring.Name));
+        var modded = ModdedMods.Load(folder)!;
+        var unique = modded.Apply(null, "moved", Ring)!;
+        Assert.Equal(["UniqueLife", "CrossLife"], unique.Mods);
+        Assert.Null(unique.Implicits);
+        Assert.Equal(90, unique.Tops![("UniqueLife", "life")]);
+        Assert.Null(modded.Apply(null, "Moved", Armour));
+    }
+
+    [Fact]
     public void A_catalysed_value_stays_on_the_local_modifier_instead_of_an_in_range_global_one()
     {
         var found = Assert.Single(Resolve(Armour, Rare, "+397 to Armour"));
         Assert.True(mods.ByHash(found.Mod.Hash)!.Stats.All(s => s.Local), Id(found));
         Assert.True(found.OutsideRoll);
         Assert.Equal([397], found.Mod.Values);
+    }
+
+    [Fact]
+    public void A_modifier_that_does_something_else_on_the_server_is_not_used()
+    {
+        string data = Directory.CreateDirectory(Path.Combine(folder, "mods", "evrybuildsync")).FullName;
+        File.WriteAllText(Path.Combine(data, "modded.json"), """
+            {"format":1,"changed":{"modifiers":{"PrefixLife":{"hash":106,"name":"","domain":1,"type":1,"level":1,"group":"","stats":[["armour",40,50]]}}}}
+            """);
+        IReadOnlyList<ModText.Found> With(ModdedMods? modded) =>
+            Text.Resolve([new(ModSection.Explicit, "+45 to Life")], Ring, Rare, mods, modded);
+        Assert.Equal("PrefixLife", Id(Assert.Single(With(null))));
+        Assert.DoesNotContain(With(ModdedMods.Load(folder)), found => Id(found) == "PrefixLife");
+    }
+
+    [Fact]
+    public void A_fixed_number_that_was_raised_is_kept()
+    {
+        var found = Assert.Single(Resolve(Armour, Rare with { Rarity = ItemRarity.Unique }, "+1234 to total Life"));
+        Assert.Equal([1234], found.Mod.Values);
+        Assert.True(found.OutsideRoll);
     }
 
     [Fact]
