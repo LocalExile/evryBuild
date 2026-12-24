@@ -149,7 +149,7 @@ local shapes = {
 	}),
 	baseLevels = record({ name = shape.text, level = shape.count }),
 	uniques = record({
-		name = shape.text, base = shape.text, implicits = modifiers, mods = modifiers, ["limit?"] = shape.count, ["corrupted?"] = shape.truth, ["influences?"] = shape.text,
+		name = shape.text, base = shape.text, implicits = modifiers, mods = modifiers, ["limit?"] = shape.count, ["corrupted?"] = shape.truth, ["corruptedImplicit?"] = shape.truth, ["influences?"] = shape.text,
 		["groups?"] = list(record({ count = shape.count, options = modifiers, ["section?"] = shape.text })),
 		["variants?"] = list(record({ ["name?"] = shape.text, ["base?"] = shape.text, mods = modifiers, ["implicits?"] = modifiers })),
 	}),
@@ -847,7 +847,7 @@ end
 
 local function basesNamed(data, name)
 	local found = { }
-	name = plain(name)
+	name = sanitiseText(plain(name))
 	for key, base in pairs(data.itemBases) do
 		if key == name or key:gsub(" %(.+%)$", "") == name then t_insert(found, { name = key, base = base }) end
 	end
@@ -1266,7 +1266,6 @@ local function writeUnique(data, entry, old)
 	if entry.corrupted then t_insert(out, "Corrupted") end
 	return t_concat(out, "\n").."\n"
 end
-M.WriteUnique = writeUnique
 
 ---@param data table with all its uniques
 function M:PatchUniques(data)
@@ -1440,18 +1439,23 @@ local function moddedSkill(skill, entry)
 	local sorted = { }
 	for name, wanted in pairs(names) do if wanted then t_insert(sorted, name) end end
 	t_sort(sorted)
+	-- As with cooldowns: many skills are calculated with the duration they always have in the game.
+	local function wantedAt(name, level)
+		local now = at(values[name] or 0, level)
+		return name == "base_skill_effect_duration" and now < 1 and (before[level][name] or 0) > 0 and 1 or now
+	end
 	for _, name in ipairs(sorted) do
 		local differs = false
-		for level in pairs(new.levels) do differs = differs or (before[level][name] or 0) ~= at(values[name] or 0, level) end
+		for level in pairs(new.levels) do differs = differs or (before[level][name] or 0) ~= wantedAt(name, level) end
 		if differs then
 			-- A stat can be in both lists: the parts add up.
 			local fixed = constant[name] and new.constantStats[constant[name]][2] or 0
 			if constant[name] and not index[name] and type(values[name]) ~= "table" then
-				new.constantStats[constant[name]][2] = values[name] or 0
+				new.constantStats[constant[name]][2] = wantedAt(name, (next(new.levels)))
 			else
 				local i = perLevel(name)
 				for level, numbers in pairs(new.levels) do
-					local now, was = at(values[name] or 0, level) - fixed, (before[level][name] or 0) - fixed
+					local now, was = wantedAt(name, level) - fixed, (before[level][name] or 0) - fixed
 					if now ~= was then
 						local interpolation = numbers.statInterpolation and numbers.statInterpolation[i]
 						if interpolation == 3 and was ~= 0 then
@@ -1468,7 +1472,6 @@ local function moddedSkill(skill, entry)
 	end
 	return new
 end
-M.ModdedSkill = moddedSkill
 
 local skillFields = { "castTime", "stats", "constantStats", "levels", "qualityStats" }
 

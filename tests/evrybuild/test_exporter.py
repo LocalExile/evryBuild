@@ -422,6 +422,7 @@ class ItemSendTests(ExportBase):
         for damaged in ('{"format":','{"format":1,"changed":[]}','{"format":"x"}','{"format":0}','[]'):
             (folder/'modded.json').write_text(damaged); self.assertTrue(warned('could not be read'),damaged)
         (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{'ascendancies':{},'modifiers':{'Broken':{'hash':1}}}})); self.assertTrue(warned('change of Broken'))
+        own(1,3,3); (folder/'modifiers.json').write_text('{'); self.assertTrue(warned('modifiers.json')); (folder/'modifiers.json').unlink()
         self.assertFalse(warned('older than')); self.character('Newer'); own(2,1,10)
         self.assertTrue(any('older than' in w for w in self.send(name='Newer')['warnings']))
         reply=run_exporter(dict(operation='import',database=str(self.database),dataFolder=str(self.data),account='alice',league='Standard',name='Newer'),self.gateway_env)[0]

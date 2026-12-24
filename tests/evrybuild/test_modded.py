@@ -525,9 +525,10 @@ io.stdout:write("\nRESULT ", require("dkjson").encode(result), "\n")
 
 def unusual(level, duration, corpse, radius):
     return {name: {'cast': 1000, 'stats': stats} for name, stats in {
-        'HolyFlameTotem': {':requires': level}, 'StormBrand': {':requires': 1, 'base_skill_effect_duration': duration},
+        'HolyFlameTotem': {':requires': level}, 'StormBrand': {':requires': 1, 'base_skill_effect_duration': duration, 'base_sigil_repeat_frequency_ms': 750},
         'SupportSpellTotem': {':requires': 1, 'totem_support_gem_level': level},
         'Unearth': {':requires': 1, 'unearth_base_corpse_level': corpse},
+        **{name: {':requires': 1, 'base_skill_effect_duration': duration} for name in ('Spark', 'Blight', 'PenanceBrandAltX', 'EarthquakeAltX', 'FlamethrowerTrap')},
         'ExplosiveTrap': {':requires': 1, 'active_skill_base_tertiary_area_of_effect_radius': radius}}.items()}
 
 # Values a mod can give that the game never has. 36931 is a socket within a large cluster jewel, 26725 the one it is in.
@@ -542,7 +543,7 @@ UNUSUAL = {'format': 1, 'changed': {'skills': unusual(0, 0, 0, 0),
         'Metadata/Items/Armours/Shields/ShieldInt99': {'name': 'Titanium Spirit Shield', 'class': 'Shield', 'domain': 1, 'tags': ['armour', 'default', 'focus', 'int_armour', 'shield', 'top_tier_base_item_type'],
             'level': 68, 'requires': [0, 0, 159], 'implicits': [], 'armour': {'armour': [0, 0], 'evasion': [0, 0], 'energyShield': [67, 77], 'ward': [0, 0], 'block': 0}},
         'Metadata/Items/Test/Accent': {'name': 'Caf\u00e9 Band', 'class': 'Ring', 'domain': 1, 'tags': ['default', 'ring'], 'level': 1, 'requires': [0, 0, 0], 'implicits': []}},
-    'uniques': {'Skin of the Lords': {'name': 'Skin of the Lords', 'base': 'Simple Robe', 'implicits': [], 'mods': []}, 'Test Band': {'name': 'Test Band', 'base': 'Iron Ring', 'implicits': [], 'mods': [], 'groups': [
+    'uniques': {'Accented': {'name': 'Accented', 'base': 'Caf\u00e9 Band', 'implicits': [], 'mods': [stat_mod('base_maximum_life', 1, 1)]}, 'Skin of the Lords': {'name': 'Skin of the Lords', 'base': 'Simple Robe', 'implicits': [], 'mods': []}, 'Test Band': {'name': 'Test Band', 'base': 'Iron Ring', 'implicits': [], 'mods': [], 'groups': [
         {'section': 'Explicit', 'count': 0, 'options': [stat_mod('base_maximum_life', 5, 5), stat_mod('base_maximum_mana', 6, 6)]},
         {'section': 'Explicit', 'count': 2, 'options': [stat_mod('additional_strength', n, n) for n in (1, 2, 3)]}]}}},
     'removed': {}, 'grants': {'odd': {'attributeStats': [{'attribute': 'strength', 'per': 1, 'stats': [['base_cannot_be_frozen', 1], ['base_maximum_mana', 1000]]}],
@@ -560,7 +561,8 @@ result.node = { node.type, spec.tree.notableMap["once a socket"] ~= nil, spec.tr
 local rare = new("Item"):Item("Rarity: RARE\nTest\nVaal Regalia\nCrafted: true\nImplicits: 0\n")
 result.limits = { rare.prefixes.limit, rare.suffixes.limit }
 result.small = { spec.nodes[33989].type, spec.nodes[33989].isJewelSocket ~= nil }
-result.unique, result.uniques = data.uniques.modded[1], #data.uniques.modded
+result.uniques = #data.uniques.modded
+for _, raw in ipairs(data.uniques.modded) do if raw:find("Test Band", 1, true) then result.unique = raw end end
 result.accent = new("Item"):Item("Rarity: NORMAL\nCaf\195\169 Band\n").baseName
 local function frame() build.buildFlag = true; runCallback("OnFrame"); build.calcsTab:BuildOutput(); return build.calcsTab.mainOutput end
 result.mana = frame().Mana
@@ -577,6 +579,16 @@ for _, name in ipairs({ "Holy Flame Totem", "Storm Brand", "Unearth", "Explosive
 		result.skills[name] = { output.TotemLife or 0, output.BrandTicks or 0, output.CorpseLevel or 0, output.AreaOfEffectRadiusTertiary or 0 }
 	end)
 	if not ok then result.skills[name] = tostring(err) elseif build.calcsTab.mainEnv == nil then result.skills[name] = "nothing calculated" end
+end
+-- Every part of those that are calculated by their duration.
+result.parts = { }
+for _, name in ipairs({ "Spark", "Blight", "Penance Brand of Dissipation", "Earthquake of Amplification", "Flamethrower Trap" }) do
+	for part = 1, 2 do
+		newBuild(); build.skillsTab:PasteSocketGroup("Slot: Body Armour\n"..name.." 20/0  1\n"); build.mainSocketGroup = 1
+		build.skillsTab.socketGroupList[1].gemList[1].skillPart = part
+		local ok, err = pcall(frame)
+		result.parts[name..part] = ok and build.calcsTab.mainOutput.Duration or tostring(err)
+	end
 end
 io.stdout:write("\nRESULT ", require("dkjson").encode(result), "\n")
 '''
@@ -690,6 +702,8 @@ class Modded(unittest.TestCase):
             self.assertGreater(result['skills']['Holy Flame Totem'][0], 0)
         self.assertEqual((0, 1), (self.unusual['skills']['Storm Brand'][1], self.unusual['skills']['Unearth'][2]))
         self.assertEqual(100, self.high['skills']['Unearth'][2])
+        for name, duration in self.unusual['parts'].items(): self.assertIsInstance(duration, (int, float), name)
+        self.assertEqual(10, len(self.unusual['parts']))
         self.assertGreater(self.high['spellTotem'], self.unusual['spellTotem'])
 
     def test_a_shield_without_block_and_character_stats_that_cannot_be_scaled(self):
@@ -698,7 +712,7 @@ class Modded(unittest.TestCase):
 
     def test_names_with_accents_and_uniques_made_from_the_tree(self):
         self.assertEqual('Caf?? Band', self.unusual['accent'])
-        self.assertEqual(1, self.unusual['uniques'])
+        self.assertEqual(2, self.unusual['uniques'])
 
     def test_sockets_that_cannot_be_on_the_tree_and_those_that_are_none_any_more(self):
         self.assertEqual(0, self.unusual['missing'])

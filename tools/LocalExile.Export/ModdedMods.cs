@@ -83,7 +83,7 @@ sealed class ModdedMods
         Read(folder, "modifiers.json", root =>
         {
             foreach (var mod in root.EnumerateObject()) modded._stats[mod.Name] = [.. mod.Value.EnumerateArray().Select(s => s.GetString() ?? "")];
-        });
+        }, () => modded.Unread = ["The names of the server's modifiers could not be read from mods/evrybuildsync/modifiers.json: an import can leave some out."]);
         Read(folder, "modded.json", root =>
         {
             int format = root.GetProperty("format").GetInt32();
@@ -97,8 +97,8 @@ sealed class ModdedMods
             modded.Each(changed, "bases", (id, own) => modded.Bases[id] = ReadBase(own));
             modded.Each(changed, "uniques", (_, own) => modded.Uniques.Add(ReadUnique(own)));
             modded.Each(changed, "baseLevels", (id, own) => modded.BaseLevels[id] = own.GetProperty("level").GetInt32());
-            if (root.TryGetProperty("removed", out var removed)) modded.Removed.UnionWith(Texts(removed, "modifiers"));
-        }, () => modded.Unread = ["The server's changes could not be read from mods/evrybuildsync/modded.json, so the game's own numbers are used."]);
+            if (root.TryGetProperty("removed", out var removed)) modded.ReadRemoved(removed);
+        }, () => modded.Unread = [.. modded.Unread, "The server's changes could not be read from mods/evrybuildsync/modded.json, so the game's own numbers are used."]);
         return modded;
     }
 
@@ -109,6 +109,12 @@ sealed class ModdedMods
         foreach (var entry in entries.EnumerateObject())
             try { read(entry.Name, entry.Value); }
             catch (Exception e) when (Unreadable(e)) { Unread = [.. Unread, $"The server's change of {entry.Name} ({kind}) could not be read."]; }
+    }
+
+    void ReadRemoved(JsonElement removed)
+    {
+        try { Removed.UnionWith(Texts(removed, "modifiers")); }
+        catch (Exception e) when (Unreadable(e)) { Unread = [.. Unread, "The list of modifiers the server removed could not be read."]; }
     }
 
     static bool Unreadable(Exception e) => e is JsonException or InvalidOperationException or KeyNotFoundException or FormatException
@@ -152,8 +158,9 @@ sealed class ModdedMods
             {
                 string section = group.TryGetProperty("section", out var named) ? named.GetString() ?? "" : "Explicit";
                 var options = group.GetProperty("options");
-                choices |= section != "Hidden" && options.GetArrayLength() > group.GetProperty("count").GetInt32();
-                if (options.GetArrayLength() > group.GetProperty("count").GetInt32() || section is not ("Explicit" or "Implicit")) continue;
+                int count = group.GetProperty("count").GetInt32();
+                choices |= section != "Hidden" && count > 0 && options.GetArrayLength() > count;
+                if (options.GetArrayLength() > count || section is not ("Explicit" or "Implicit")) continue;
                 (section == "Implicit" ? implicits : mods).AddRange(Ids(options));
             }
         var variants = new List<Variant>();
