@@ -817,6 +817,15 @@ public sealed class SaveDatabaseTests : IDisposable
         Assert.Equal("Allocates Whirling Wall", Allocated("[-22619]", "\"barrier\":{\"skill\":42917,\"name\":\"Whirling Wall\"}"));
         Assert.Equal("Allocates Forged Heart", Allocated("[-3526]", "\"own\":{\"skill\":62010,\"name\":\"Forged Heart\"}"));
         Assert.Contains("allocates passive 62010", Allocated("[-3526]", ""));
+        // Forbidden Flesh has the name in a text of its own, where "$" would be a mark of the replacement.
+        string mods = Path.Combine(_data, "tables", "Mods.json");
+        File.WriteAllText(mods, File.ReadAllText(mods).Replace("GrantedPassive", "PuzzlePieceGreatTangleUnique__1"));
+        WithDb(charsPath, db => Exec(db, "UPDATE item_mods SET mod = 'PuzzlePieceGreatTangleUnique__1', stat_values = '[-3526]' WHERE mod = 'GrantedPassive'"));
+        Assert.Equal("Allocates Cost $& if you have the matching modifier on Forbidden Flame", Allocated("[-3526]", "\"own\":{\"skill\":62010,\"name\":\"Cost $&\"}"));
+
+        WithDb(charsPath, db => { Exec(db, "ALTER TABLE items ADD COLUMN custom_name TEXT"); Exec(db, "UPDATE items SET rarity = 3, custom_name = $n", ("$n", "Own\nThing\a")); });
+        var named = RunRequest(new { operation = "import", database = charsPath, account = "alice", name = "EdgeChar" }, out _);
+        Assert.Equal("OwnThing", named.GetProperty("character").GetProperty("equipment")[0].GetProperty("name").GetString());
     }
 
     // ---------------------------------------------------------------- Item Preview, Copy Command & Item Send Tests

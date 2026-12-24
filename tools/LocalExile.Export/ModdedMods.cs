@@ -13,6 +13,9 @@ sealed class ModdedMods
 
     readonly Dictionary<string, string[]> _stats = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>What to tell the player when the changes are there and can't be read.</summary>
+    public string[] Unread { get; private set; } = [];
+
     /// <summary>The names of new and changed ascendancies by their Ascendancy.dat Id.</summary>
     public Dictionary<string, string> Ascendancies { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -83,7 +86,9 @@ sealed class ModdedMods
         });
         Read(folder, "modded.json", root =>
         {
-            if (root.GetProperty("format").GetInt32() != 1) return;
+            int format = root.GetProperty("format").GetInt32();
+            if (format > 1) modded.Unread = ["The server's mods were left out: this evryBuild is older than their evryBuild Sync."];
+            if (format != 1) return;
             var changed = root.GetProperty("changed");
             Each(changed, "ascendancies", (id, own) => { if (Text(own, "name") is { Length: > 0 } name) modded.Ascendancies[id] = name; });
             Each(changed, "passives", (_, own) => modded.Passives[own.GetProperty("skill").GetInt32()] = Text(own, "name"));

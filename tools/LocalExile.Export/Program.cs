@@ -87,7 +87,7 @@ static class ExportCommand
         var saveModel = progress.ToSave(equipment);
         string save = JsonSerializer.Serialize(saveModel);
         var compatibility = Compatibility.Check(build, progress, equipment, catalog, data, version);
-        var allWarnings = progress.Warnings.Concat(equipment.Warnings).Concat(compatibility.Warnings).Distinct()
+        var allWarnings = progress.Warnings.Concat(equipment.Warnings).Concat(compatibility.Warnings).Concat(catalog.Modded!.Unread).Distinct()
             .OrderBy(w => w.StartsWith("Skipped item ", StringComparison.Ordinal) || w.StartsWith("Skipped skill group", StringComparison.Ordinal)
                 || w.StartsWith("Skipped gem ", StringComparison.Ordinal) ? 0 : 1).ToArray();
         int items = equipment.Inventories.Sum(i => i.Value.Count);

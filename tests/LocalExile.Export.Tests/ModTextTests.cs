@@ -104,8 +104,8 @@ public sealed class ModTextTests : IDisposable
         var modded = ModdedMods.Load(folder)!;
         var unique = modded.Apply(null, "moved", Ring)!;
         Assert.Equal(["UniqueLife", "CrossLife"], unique.Mods);
-        Assert.Equal(["RingLife"], unique.Implicits);
-        Assert.Equal((90, 25), (unique.Tops![("uniquelife", "life")], unique.Tops[("RingLife", "life")]));
+        Assert.Equal(["RingLife"], unique.Implicits!);
+        Assert.Equal((90, 25), (unique.Tops![("uniquelife", "life")], unique.Tops![("RingLife", "life")]));
         Assert.Null(modded.Apply(null, "Moved", Armour));
     }
 

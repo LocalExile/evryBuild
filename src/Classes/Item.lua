@@ -1495,7 +1495,7 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
 				self.prefixes.limit = m_max((self.prefixes.limit or 0) + modded.prefix, 0)
 				self.suffixes.limit = m_max((self.suffixes.limit or 0) + modded.suffix, 0)
 				self.affixLimit = m_min(self.prefixes.limit + self.suffixes.limit, moddedData.maxAffixes)
-				self.suffixes.limit = m_min(self.suffixes.limit, self.affixLimit)
+				self.suffixes.limit = m_min(self.suffixes.limit, m_max(m_floor(self.affixLimit / 2), self.affixLimit - self.prefixes.limit))
 				self.prefixes.limit = self.affixLimit - self.suffixes.limit
 			elseif self.prefixes.limit or self.suffixes.limit then
 				self.prefixes.limit = m_max(m_min((self.prefixes.limit or 0) + self.affixLimit / 2, self.affixLimit), 0)

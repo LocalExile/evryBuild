@@ -63,6 +63,7 @@ static class CharacterImport
         var tree = new PassiveTree(data);
         var text = ModText.Embedded;
         var modded = ModdedMods.Load(data);
+        warnings.AddRange(modded.Unread);
         var context = new ItemContext(catalog, types, words, UniqueArt(data, wordRows), tree, text, modded,
             LoadClusterThemes(data), LoadAlternateQualities(data), warnings);
 
@@ -196,9 +197,10 @@ static class CharacterImport
                 ItemRarity.Rare => string.Concat(item.Name.Select(Word)),
                 _ => "",
             };
-            // A unique a mod added has a name the client's word list hasn't.
-            if (item.Rarity == ItemRarity.Unique && (item.Name.Count == 0 || Word(item.Name[0]).Length == 0) && !string.IsNullOrWhiteSpace(item.CustomName))
-                name = (item.Foulborn ? "Foulborn " : "") + item.CustomName;
+            // A unique a mod added has a name the client's word list hasn't. A line break in it would make lines of the item.
+            string customName = new([.. (item.CustomName ?? "").Where(c => !char.IsControl(c))]);
+            if (item.Rarity == ItemRarity.Unique && (item.Name.Count == 0 || Word(item.Name[0]).Length == 0) && !string.IsNullOrWhiteSpace(customName))
+                name = (item.Foulborn ? "Foulborn " : "") + customName;
             if (item.Rarity is ItemRarity.Rare or ItemRarity.Unique && name.Length == 0)
                 name = item.Rarity == ItemRarity.Unique ? "Unknown Unique" : "Imported Item";
             var json = new JsonObject
@@ -712,7 +714,7 @@ static class CharacterImport
             Get(item, "Links") is { ValueKind: JsonValueKind.Array } links ? [.. links.EnumerateArray().Select(l => (byte)l.GetInt32())] : [],
             mods, socketed, (ushort)Number(item, "Visual"),
             Get(item, "AlternateQualityType") is { ValueKind: JsonValueKind.Number } aq && aq.TryGetInt64(out long aqv) && aqv is >= 0 and <= byte.MaxValue ? (byte)aqv : null,
-            Get(item, "CustomName") is { ValueKind: JsonValueKind.String } custom ? new string([.. custom.GetString()!.Where(c => !char.IsControl(c))]) : null);
+            Get(item, "CustomName") is { ValueKind: JsonValueKind.String } custom ? custom.GetString() : null);
     }
 
     // ---- Small readers ----

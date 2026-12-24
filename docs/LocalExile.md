@@ -193,7 +193,7 @@ Not covered:
   replaced gets the game's in its place;
 - passives, base items and gems whose rows a mod deleted from the game's tables: they stay, while a passive that was only taken
   out of the tree goes;
-- the Atlas and Genesis trees and timeless jewels;
+- changes to the Atlas and Genesis trees and to what timeless jewels do;
 - a fourth ascendancy of a class in links to a tree. A link of 3.29 opens as 3.29 Modded.
 
 **Export to LocalExile** and **Send to LocalExile** use the changed modifiers, base items and uniques in the data folder. Base

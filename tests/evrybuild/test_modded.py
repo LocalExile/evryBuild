@@ -193,6 +193,8 @@ if moddedData.version then
 	table.insert(result.held, moddedData:HasChanged()); io.open = open; table.insert(result.held, moddedData:HasChanged())
 	io.open = function(name, ...) if name == path then return nil, "gone" end return open(name, ...) end
 	table.insert(result.held, moddedData:HasChanged()); table.insert(result.held, moddedData:HasChanged()); io.open = open
+	-- Gone, and then as it was read again.
+	result.again = moddedData:HasChanged()
 end
 do
 	local node = main:LoadTree(latestTreeVersion).nodes[408]
@@ -521,6 +523,48 @@ io.stdout:write("\nRESULT ", require("dkjson").encode(result), "\n")
 '''
 
 
+def unusual(level, duration, corpse, radius):
+    return {name: {'cast': 1000, 'stats': stats} for name, stats in {
+        'HolyFlameTotem': {':requires': level}, 'StormBrand': {':requires': 1, 'base_skill_effect_duration': duration},
+        'Unearth': {':requires': 1, 'unearth_base_corpse_level': corpse},
+        'ExplosiveTrap': {':requires': 1, 'active_skill_base_tertiary_area_of_effect_radius': radius}}.items()}
+
+# Values a mod can give that the game never has. 36931 is a socket within a large cluster jewel, 26725 the one it is in.
+UNUSUAL = {'format': 1, 'changed': {'skills': unusual(0, 0, 0, 0),
+    'passives': {'nested': {'skill': 36931, 'name': 'Small Jewel Socket', 'socket': True, 'stats': [], 'icon': '', 'links': [26725], 'at': [-6915.5, 2421.9, 2, 3]},
+        'by_nested': {'skill': 62005, 'name': 'Beside', 'stats': [], 'icon': '', 'links': [36931], 'at': [9000, 9000, 0, 0]},
+        'notable': {'skill': 26725, 'name': 'Once a Socket', 'notable': True, 'stats': [['base_maximum_life', 50]], 'icon': '', 'links': [], 'at': [-9000, 9000, 0, 0]}},
+    'bases': {'Metadata/Items/Armours/BodyArmours/BodyInt17': {**SNAPSHOT['changed']['bases']['Metadata/Items/Armours/BodyArmours/BodyInt17'], 'affixes': [20, 20]}},
+    'uniques': {'Test Band': {'name': 'Test Band', 'base': 'Iron Ring', 'implicits': [], 'mods': [], 'groups': [
+        {'section': 'Explicit', 'count': 0, 'options': [stat_mod('base_maximum_life', 5, 5), stat_mod('base_maximum_mana', 6, 6)]}]}}},
+    'removed': {}, 'grants': {}}
+UNUSUAL_SCRIPT = r'''
+dofile("HeadlessWrapper.lua")
+local result = { skills = { }, missing = 0 }
+newBuild()
+local spec = build.spec
+for _, connector in pairs(spec.tree.connectors) do
+	if not (spec.nodes[connector.nodeId1] and spec.nodes[connector.nodeId2]) then result.missing = result.missing + 1 end
+end
+local node = spec.nodes[26725]
+result.node = { node.type, spec.tree.notableMap["once a socket"] ~= nil, spec.tree.sockets[26725] == nil, isValueInArray(spec.tree.formerSockets, 26725) ~= nil }
+local rare = new("Item"):Item("Rarity: RARE\nTest\nVaal Regalia\nCrafted: true\nImplicits: 0\n")
+result.limits = { rare.prefixes.limit, rare.suffixes.limit }
+result.unique = data.uniques.modded[1]
+for _, name in ipairs({ "Holy Flame Totem", "Storm Brand", "Unearth", "Explosive Trap" }) do
+	newBuild(); build.skillsTab:PasteSocketGroup("Slot: Body Armour\n"..name.." 20/0  1\n"); build.mainSocketGroup = 1
+	local ok, err = pcall(function()
+		build.buildFlag = true; runCallback("OnFrame")
+		build.calcsTab:BuildOutput(); build.viewMode = "CALCS"; runCallback("OnFrame")
+		local output = build.calcsTab.mainOutput
+		result.skills[name] = { output.TotemLife or 0, output.BrandTicks or 0, output.CorpseLevel or 0, output.AreaOfEffectRadiusTertiary or 0 }
+	end)
+	if not ok then result.skills[name] = tostring(err) elseif build.calcsTab.mainEnv == nil then result.skills[name] = "nothing calculated" end
+end
+io.stdout:write("\nRESULT ", require("dkjson").encode(result), "\n")
+'''
+
+
 def child(script=SCRIPT):
     """Runs the script in its own process, whose environment and working directory are the program's."""
     sys.path.insert(0, str(Path(__file__).parent))
@@ -551,9 +595,12 @@ class Modded(unittest.TestCase):
             sprites = pool.submit(program, json.dumps(SNAPSHOT).replace('"Tested", "stats": [["base_maximum_life", 30]], "icon": ""', f'"Tested", "stats": [["base_maximum_life", 30]], "icon": "{ICON}"'),
                 SPRITES.replace('ICON', ICON))
             watched = pool.submit(program, '{"format":', WATCHED)
+            high = {**UNUSUAL, 'changed': {**UNUSUAL['changed'], 'skills': unusual(150, 1000, 150, 1)}}
+            unusual_values = [pool.submit(program, json.dumps(values), UNUSUAL_SCRIPT) for values in (UNUSUAL, high)]
             cls.modded, cls.none, cls.empty, cls.broken, cls.newer, cls.unmarked, cls.listed = pool.map(program,
                 (json.dumps(SNAPSHOT), None, empty, '{"format":', newer, json.dumps({**SNAPSHOT, 'format': None}), '{"format":1,"changed":[]}'))
             cls.sprites, cls.watched = sprites.result(), watched.result()
+            cls.unusual, cls.high = (values.result() for values in unusual_values)
 
     def test_the_modded_version_is_the_default(self):
         self.assertEqual(('3_29_modded', '3.29 Modded', '3_29_modded'), tuple(self.modded[k] for k in ('latest', 'display', 'version')))
@@ -620,6 +667,21 @@ class Modded(unittest.TestCase):
         for result in (self.none, self.modded):
             self.assertTrue(all(isinstance(life, (int, float)) for life in result['cries']), result['cries'])
 
+    def test_skills_with_values_the_game_never_has_are_calculated(self):
+        for result in (self.unusual, self.high):
+            for name, values in result['skills'].items(): self.assertIsInstance(values, list, name)
+            self.assertGreater(result['skills']['Holy Flame Totem'][0], 0)
+        self.assertEqual((0, 1), (self.unusual['skills']['Storm Brand'][1], self.unusual['skills']['Unearth'][2]))
+        self.assertEqual(100, self.high['skills']['Unearth'][2])
+
+    def test_sockets_that_cannot_be_on_the_tree_and_those_that_are_none_any_more(self):
+        self.assertEqual(0, self.unusual['missing'])
+        self.assertEqual(['Notable', True, True, True], self.unusual['node'])
+
+    def test_limits_over_the_cap_and_a_choice_of_nothing(self):
+        self.assertEqual([15, 15], self.unusual['limits'])
+        self.assertNotIn('maximum', self.unusual['unique'])
+
     def test_a_new_ascendancy_without_a_colour_can_be_drawn(self):
         self.assertEqual('ffffff', self.modded['colour'])
 
@@ -627,6 +689,7 @@ class Modded(unittest.TestCase):
         self.assertTrue(any('90%' in line for line in self.modded['restored']), self.modded['restored'])
 
     def test_a_file_held_for_a_moment_is_no_change(self):
+        self.assertFalse(self.modded['again'])
         self.assertEqual([False, False, False, False, True], self.modded['held'])
 
     def test_a_passive_of_cluster_jewels_can_be_put_on_the_tree(self):

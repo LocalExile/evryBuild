@@ -616,7 +616,7 @@ function calcs.buildActiveSkillModList(env, activeSkill)
 
 	-- Find totem level
 	if skillFlags.totem then
-		activeSkill.skillData.totemLevel = activeEffect.grantedEffectLevel.levelRequirement
+		activeSkill.skillData.totemLevel = m_max(1, m_min(activeEffect.grantedEffectLevel.levelRequirement or 1, #env.data.monsterAllyLifeTable))
 	end
 
 	-- Add active mine multiplier

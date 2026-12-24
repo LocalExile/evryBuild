@@ -390,7 +390,7 @@ static class PathOfBuildingItems
             var line = rawMod with { Text = Ranges.Replace(rawMod.Text, m => Math.Floor(double.Parse(m.Groups[1].Value, Invariant)
                 + (double.Parse(m.Groups[2].Value, Invariant) - double.Parse(m.Groups[1].Value, Invariant)) * roll + 0.5).ToString(Invariant)) };
             if (line.Derived && directMods.Count > 0) continue; // These lines are generated from the exact Prefix/Suffix ids.
-            try { translated.Add((line, ResolveMod(line, type, item, catalog))); }
+            try { translated.Add((line, ResolveMod(line, type, item, catalog, warnings))); }
             catch (PathOfBuildingUnsupportedException e) { unresolved.Add((line, e.Message)); }
         }
         if (unresolved.Count > 0)
@@ -550,11 +550,15 @@ static class PathOfBuildingItems
     // How evryBuild shows a modifier no text describes. Its values are not in the line.
     static readonly Regex OwnEffect = new(@"^Has an effect of its own \((.+)\)$", RegexOptions.CultureInvariant);
 
-    static ItemMod ResolveMod(ParsedMod line, ItemCatalog.BaseType type, Item item, ItemCatalog catalog)
+    static ItemMod ResolveMod(ParsedMod line, ItemCatalog.BaseType type, Item item, ItemCatalog catalog, List<string> warnings)
     {
         if (OwnEffect.Match(line.Text) is { Success: true } named && catalog.Mods.ById(named.Groups[1].Value) is { } effect
             && catalog.Modded?.Removed.Contains(effect.Id) != true)
+        {
+            if (effect.Stats.Any(s => s.Min != s.Max))
+                warnings.Add($"'{line.Text}' uses the top of its roll; evryBuild's text doesn't have the values.");
             return new(line.Section, effect.Hash, [.. effect.Stats.Select(s => s.Max)]);
+        }
         var values = Translate(line.Text, type);
         if (values is null) throw new PathOfBuildingUnsupportedException($"unsupported {line.Section.ToString().ToLowerInvariant()} modifier '{line.Text}'");
         IEnumerable<ModCatalog.Mod> pool;

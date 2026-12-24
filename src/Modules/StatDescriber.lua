@@ -204,7 +204,7 @@ local function applySpecial(val, spec)
 			val[spec.v].max = val[spec.v].max + 65536
 		end
 	elseif spec.k == "old_leech_percent" then
-		-- What leech from before it was made a fifth now gives: 300 of the permyriad ones is 0.6%, as on Belt of the Deceiver
+		-- What leech from before it was made a fifth now gives: 300 of the permyriad ones is 0.6%, as on Dyadian Dawn
 		val[spec.v].min = val[spec.v].min / 5
 		val[spec.v].max = val[spec.v].max / 5
 		val[spec.v].fmt = "g"

@@ -255,6 +255,7 @@ function M:Load()
 	if not path then return end
 	self.text = readFile(path)
 	if not self.text then return end
+	self.loaded = self.text
 	local snapshot, err = decode(self.text)
 	if not snapshot then
 		self.error = "The changes of your mods could not be read: "..tostring(err)
@@ -289,6 +290,8 @@ function M:HasChanged()
 	self.missing = not text and not self.missing
 	if self.missing or text == self.text then return false end
 	self.text = text
+	-- Changed back to what this program has.
+	if text == self.loaded then return false end
 	-- A server without changes writes the file too: that is nothing new to a program that has none.
 	local snapshot = text and decode(text)
 	return self.version ~= nil or snapshot ~= nil and (next(snapshot.changed) or next(snapshot.removed) or next(snapshot.grants)) ~= nil
@@ -426,15 +429,25 @@ local function neighbours(node)
 	return all
 end
 
+-- Builds of other trees can have a jewel in it.
+local function noLongerSocket(tree, node, id)
+	if not node.isJewelSocket then return end
+	tree.formerSockets = tree.formerSockets or { }
+	t_insert(tree.formerSockets, id)
+	node.isJewelSocket, node.expansionJewel = nil, nil
+end
+
 local function removeNode(tree, id)
 	local node = tree.nodes[id]
 	for other in pairs(neighbours(node)) do unlink(tree.nodes, id, other) end
 	dropNumber(tree.groups[node.group] and tree.groups[node.group].nodes, id)
-	if node.isJewelSocket then
-		tree.formerSockets = tree.formerSockets or { }
-		t_insert(tree.formerSockets, id)
-	end
+	noLongerSocket(tree, node, id)
 	tree.nodes[id] = nil
+end
+
+-- A socket that only a cluster jewel in another one makes: the tree shown is without it.
+local function inClusterJewel(node)
+	return node and node.expansionJewel and node.expansionJewel.parent
 end
 
 -- A group with its centre there, which is made when there is none. Connections of an orbit are only drawn within one.
@@ -549,6 +562,7 @@ function M:PatchTree(tree)
 				return
 			end
 			if ascendancy and not known[ascendancy] then return end
+			if inClusterJewel(node) then error("a socket of cluster jewels can't be put on the tree") end
 			local inOrbit = tree.constants.skillsPerOrbit[entry.at[3] + 1]
 			if not (inOrbit and wholeNumber(entry.at[4]) and entry.at[4] >= 0 and entry.at[4] < inOrbit) then
 				error("no such place in the tree")
@@ -578,6 +592,7 @@ function M:PatchTree(tree)
 			if type(entry.icon) == "string" then node.icon = entry.icon:gsub("%.dds$", ".png") end
 			node.ascendancyName = ascendancy
 			node.isNotable, node.isKeystone = entry.notable, entry.keystone
+			if (entry.notable or entry.keystone) and not entry.socket then noLongerSocket(tree, node, id) end
 			node.isJewelSocket, node.isAscendancyStart = entry.socket or node.isJewelSocket, entry.ascendancyStart
 			node.isMultipleChoice, node.isMultipleChoiceOption = entry.choice, entry.option
 			node.grantedPassivePoints = entry.points
@@ -598,7 +613,7 @@ function M:PatchTree(tree)
 		end
 		for other in pairs(links) do
 			local to = tree.nodes[other]
-			if other ~= id and to and not neighbours(node)[other] then
+			if other ~= id and to and not inClusterJewel(to) and not neighbours(node)[other] then
 				-- The passives that only cluster jewels have come without these lists.
 				node.out, to["in"] = node.out or { }, to["in"] or { }
 				t_insert(node.out, tostring(other))
@@ -1191,6 +1206,7 @@ local function writeUnique(data, entry, old)
 	for _, mod in ipairs(ownImplicits and { } or only and only.implicits or entry.implicits) do describe(mod, implicits) end
 	for _, mod in ipairs(entry.mods) do describe(mod, body) end
 	for _, group in ipairs(entry.groups or { }) do
+		if group.count < 1 then goto next end
 		if not isChoice(group) then
 			-- Item Forge adds enchantments and the like so: a list of which every item has all.
 			for _, mod in ipairs(group.section ~= "Hidden" and group.options or { }) do
@@ -1200,7 +1216,8 @@ local function writeUnique(data, entry, old)
 			goto next
 		end
 		local ids = { }
-		for i = 1, m_max(1, m_min(group.count, 12)) do ids[i] = groups + i end
+		if group.count > 12 then ConPrintf("Modded data: uniques %s: only 12 of its %d chosen modifiers are shown", tostring(entry.name), group.count) end
+		for i = 1, m_min(group.count, 12) do ids[i] = groups + i end
 		groups = groups + #ids
 		for _, mod in ipairs(group.options) do
 			local lines = M.Lines(mod.stats)

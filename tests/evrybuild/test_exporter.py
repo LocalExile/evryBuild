@@ -408,6 +408,15 @@ class ItemSendTests(ExportBase):
         preview=self.send(name='Chosen',item=item%'Nobody knows this'); self.assertTrue(preview['incompleteUnique'],preview)
         self.assertTrue(any('Skipped chosen modifier' in w and 'Nobody knows this' in w for w in preview['warnings']),preview['warnings'])
 
+    def test_the_top_of_a_roll_that_is_not_in_the_text_is_told(self):
+        folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
+        def own(format,*roll): (folder/'modded.json').write_text(json.dumps({'format':format,'changed':{'modifiers':{'OwnFx':{'hash':777,'name':'','domain':1,'type':1,
+            'level':1,'group':'OwnFx','stats':[['display_own_effect',*roll]],'weights':[]}}}}))
+        def warned(text): return any(text in w for w in self.send(item='Rarity: RARE\nLoop\nIron Ring\nImplicits: 0\nHas an effect of its own (OwnFx)')['warnings'])
+        own(1,1,10); self.assertTrue(warned('top of its roll')); own(1,3,3); self.assertFalse(warned('top of its roll'))
+        self.assertFalse(warned('older than')); self.character('Newer'); own(2,1,10)
+        self.assertTrue(any('older than' in w for w in self.send(name='Newer')['warnings']))
+
     def test_a_base_a_mod_renamed(self):
         folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
         (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{'bases':{'Metadata/Items/IronRing':{'name':'Forged Ring','tags':[],'implicits':[]}}}}))

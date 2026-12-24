@@ -41,7 +41,7 @@ static class ItemSend
             throw new ArgumentException("Choose one item in PoB's Items tab first.");
         var account = accounts.SingleOrDefault(a => a.Name.Equals(request.Account, StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException("The selected account does not exist in this database.");
-        var catalog = new ItemCatalog(data, ModdedMods.Load(data)); var warnings = new List<string>();
+        var catalog = new ItemCatalog(data, ModdedMods.Load(data)); var warnings = new List<string>(catalog.Modded!.Unread);
         var (type, parsed) = Parse(request.Item, catalog, data, warnings);
         var item = Definition(connection, Title(request.Item), type, parsed, database, data, modded: catalog.Modded) is { } unique
             ? Completed(parsed, type, unique, catalog.Mods, warnings) : parsed;
