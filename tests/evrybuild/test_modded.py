@@ -529,6 +529,8 @@ def unusual(level, duration, corpse, radius):
         'SupportSpellTotem': {':requires': 1, 'totem_support_gem_level': level},
         'Unearth': {':requires': 1, 'unearth_base_corpse_level': corpse},
         **{name: {':requires': 1, 'base_skill_effect_duration': duration} for name in ('Spark', 'Blight', 'PenanceBrandAltX', 'EarthquakeAltX', 'FlamethrowerTrap')},
+        # The game's has both of its stats twice.
+        'ExsanguinateAltX': {':requires': 1, 'spell_minimum_base_physical_damage': 1000, 'spell_maximum_base_physical_damage': 2000},
         'ExplosiveTrap': {':requires': 1, 'active_skill_base_tertiary_area_of_effect_radius': radius}}.items()}
 
 # Values a mod can give that the game never has. 36931 is a socket within a large cluster jewel, 26725 the one it is in.
@@ -536,6 +538,8 @@ UNUSUAL = {'format': 1, 'changed': {'skills': unusual(0, 0, 0, 0),
     'passives': {'nested': {'skill': 36931, 'name': 'Small Jewel Socket', 'socket': True, 'stats': [], 'icon': '', 'links': [26725], 'at': [-6915.5, 2421.9, 2, 3]},
         # At the same place as another, and beside one that only a cluster jewel has.
         **{f'twin{n}': {'skill': 62010 + n, 'name': 'Twin', 'stats': [], 'icon': '', 'links': [62011 - n, 408], 'at': [9500, 9500, 0, 0]} for n in (0, 1)},
+        # More than a build can be saved with.
+        'large_id': {'skill': 65536, 'name': 'Large', 'stats': [], 'icon': '', 'links': [], 'at': [9600, 9600, 0, 0]},
         'by_nested': {'skill': 62005, 'name': 'Beside', 'stats': [], 'icon': '', 'links': [36931], 'at': [9000, 9000, 0, 0]},
         'small': {'skill': 33989, 'name': 'Small Now', 'stats': [], 'icon': '', 'links': [], 'at': [-9000, -9000, 0, 0]},
         'notable': {'skill': 26725, 'name': 'Once a Socket', 'notable': True, 'stats': [['base_maximum_life', 50]], 'icon': '', 'links': [], 'at': [-9000, 9000, 0, 0]}},
@@ -561,7 +565,7 @@ result.node = { node.type, spec.tree.notableMap["once a socket"] ~= nil, spec.tr
 local rare = new("Item"):Item("Rarity: RARE\nTest\nVaal Regalia\nCrafted: true\nImplicits: 0\n")
 result.limits = { rare.prefixes.limit, rare.suffixes.limit }
 result.small = { spec.nodes[33989].type, spec.nodes[33989].isJewelSocket ~= nil }
-result.uniques = #data.uniques.modded
+result.uniques, result.large = #data.uniques.modded, spec.nodes[65536] ~= nil
 for _, raw in ipairs(data.uniques.modded) do if raw:find("Test Band", 1, true) then result.unique = raw end end
 result.accent = new("Item"):Item("Rarity: NORMAL\nCaf\195\169 Band\n").baseName
 local function frame() build.buildFlag = true; runCallback("OnFrame"); build.calcsTab:BuildOutput(); return build.calcsTab.mainOutput end
@@ -579,6 +583,12 @@ for _, name in ipairs({ "Holy Flame Totem", "Storm Brand", "Unearth", "Explosive
 		result.skills[name] = { output.TotemLife or 0, output.BrandTicks or 0, output.CorpseLevel or 0, output.AreaOfEffectRadiusTertiary or 0 }
 	end)
 	if not ok then result.skills[name] = tostring(err) elseif build.calcsTab.mainEnv == nil then result.skills[name] = "nothing calculated" end
+end
+local twice = data.skills.ExsanguinateAltX
+result.twice = { }
+for i, level in ipairs({ 1, 20 }) do
+	local values = calcLib.buildSkillInstanceStats({ level = level, quality = 0 }, twice)
+	result.twice[i] = { values.spell_minimum_base_physical_damage, values.spell_maximum_base_physical_damage }
 end
 -- Every part of those that are calculated by their duration.
 result.parts = { }
@@ -706,6 +716,9 @@ class Modded(unittest.TestCase):
         self.assertEqual(10, len(self.unusual['parts']))
         self.assertGreater(self.high['spellTotem'], self.unusual['spellTotem'])
 
+    def test_a_skill_that_has_a_stat_twice(self):
+        self.assertEqual([[1000, 2000]] * 2, self.unusual['twice'])
+
     def test_a_shield_without_block_and_character_stats_that_cannot_be_scaled(self):
         self.assertEqual([0, True], self.unusual['shield'])
         self.assertGreater(self.unusual['mana'], 5000)
@@ -717,6 +730,7 @@ class Modded(unittest.TestCase):
     def test_sockets_that_cannot_be_on_the_tree_and_those_that_are_none_any_more(self):
         self.assertEqual(0, self.unusual['missing'])
         self.assertNotIn('error', self.unusual)
+        self.assertFalse(self.unusual['large'])
         self.assertEqual(['Notable', True, True, True], self.unusual['node'])
         self.assertEqual(['Normal', False], self.unusual['small'])
 

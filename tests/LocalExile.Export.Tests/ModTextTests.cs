@@ -49,6 +49,9 @@ public sealed class ModTextTests : IDisposable
             Row(9, "SpellSuppression150", 2, 1, (5, 9, 10)),
             Row(10, "FlaskImmunity", 2, 2, (5, 6, 8)),
             Row(11, "FixedLife", 3, 1, (5, 1000, 1000)),
+            Row(12, "SoulEater", 3, 1, (5, 20000, 20000)),
+            Row(13, "ManaLeech", 3, 1, (3, 60, 60)),
+            Row(14, "Named", 3, 1, (5, 1, 1)),
         }));
         mods = new ModCatalog(folder);
     }
@@ -67,6 +70,9 @@ public sealed class ModTextTests : IDisposable
         ["CrossLife"] = ["Grants Level 1 Ward"],
         ["ManaReservation"] = ["(6-10)% increased Mana Reservation Efficiency of Skills"],
         ["SpellSuppression150"] = ["+(13-15)% chance to Suppress Spell Damage"],
+        ["SoulEater"] = ["Gain Soul Eater for 20 seconds"],
+        ["ManaLeech"] = ["0.6% of Damage Leeched as Mana"],
+        ["Named"] = ["With 40 Intelligence, 5 Spectres follow"],
         ["FixedLife"] = ["+1000 to total Life"],
         ["FlaskImmunity"] = ["Grants Immunity to Bleeding for (6-8) seconds if used while Bleeding", "Grants Immunity to Corrupted Blood for (6-8) seconds if used while affected by Corrupted Blood"],
     });
@@ -83,6 +89,25 @@ public sealed class ModTextTests : IDisposable
         Assert.Equal("LocalHybrid", Id(found));
         Assert.Equal([320, 65], found.Mod.Values);
         Assert.Equal([0, 1], found.Lines);
+    }
+
+    [Theory]
+    [InlineData("Gain Soul Eater for 30 seconds", 30000)]
+    [InlineData("Gain Soul Eater for 20 seconds", 20000)]
+    [InlineData("0.3% of Damage Leeched as Mana", 30)]
+    public void A_fixed_number_in_other_units_is_kept(string line, int value)
+    {
+        var found = Assert.Single(Resolve(Ring, Rare, line));
+        Assert.Equal([value], found.Mod.Values);
+        Assert.False(found.Lost);
+    }
+
+    [Fact]
+    public void Numbers_that_cannot_be_told_apart_are_lost_and_said_to_be()
+    {
+        var found = Assert.Single(Resolve(Ring, Rare, "With 50 Intelligence, 6 Spectres follow"));
+        Assert.Equal([1], found.Mod.Values);
+        Assert.True(found.Lost);
     }
 
     [Fact]

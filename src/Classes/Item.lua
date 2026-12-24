@@ -2664,7 +2664,7 @@ function ItemClass:BuildModList()
 	end
 	-- A server's mod can say any number.
 	local socketCount = m_min(calcLocal(baseList, "SocketCount", "BASE", 0), 100)
-	self.abyssalSocketCount = calcLocal(baseList, "AbyssalSocketCount", "BASE", 0)
+	self.abyssalSocketCount = m_min(calcLocal(baseList, "AbyssalSocketCount", "BASE", 0), 100)
 	self.selectableSocketCount = m_max(self.base.socketLimit or 0, #self.sockets) - self.abyssalSocketCount
 	if calcLocal(baseList, "NoSockets", "FLAG", 0) then
 		-- Remove all sockets

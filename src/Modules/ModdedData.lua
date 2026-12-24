@@ -68,6 +68,8 @@ local function wholeNumber(value) return type(value) == "number" and value % 1 =
 function shape.number(value) return type(value) == "number" and m_abs(value) < 1e10 end
 function shape.whole(value) return shape.number(value) and wholeNumber(value) end
 function shape.count(value) return shape.whole(value) and value >= 0 end
+-- The game's own are 16 bits, and a build is saved with them.
+function shape.passive(value) return shape.whole(value) and value > 0 and value < 65536 end
 function shape.positive(value) return shape.number(value) and value > 0 end
 function shape.text(value) return type(value) == "string" end
 function shape.truth(value) return type(value) == "boolean" end
@@ -129,7 +131,7 @@ local shapes = {
 	ascendancies = record({ name = shape.text, character = shape.text }),
 	classes = record({ strength = shape.count, dexterity = shape.count, intelligence = shape.count, life = shape.number, mana = shape.number }),
 	passives = record({
-		skill = shape.whole, name = shape.text, stats = stats, ["at?"] = list(shape.number, 4), ["links?"] = list(shape.whole), ["icon?"] = shape.text,
+		skill = shape.passive, name = shape.text, stats = stats, ["at?"] = list(shape.number, 4), ["links?"] = list(shape.passive), ["icon?"] = shape.text,
 		["points?"] = shape.count, ["ascendancy?"] = shape.text, ["flavour?"] = shape.text, ["mastery?"] = shape.text, ["notable?"] = shape.truth,
 		["keystone?"] = shape.truth, ["socket?"] = shape.truth, ["choice?"] = shape.truth, ["option?"] = shape.truth, ["ascendancyStart?"] = shape.truth,
 	}),
@@ -1412,8 +1414,12 @@ local function moddedSkill(skill, entry)
 
 	-- Each stat at each level. Those that grow with the level of who uses the skill, as a minion's do, still do: only
 	-- their size changes.
-	local index, constant = { }, { }
-	for i, name in ipairs(new.stats) do index[name] = i end
+	-- A few skills have a stat twice, and the two add up.
+	local index, constant, others = { }, { }, { }
+	for i, name in ipairs(new.stats) do
+		if index[name] then others[name] = others[name] or { }; t_insert(others[name], index[name]) end
+		index[name] = i
+	end
 	for i, stat in ipairs(new.constantStats) do constant[stat[1]] = i end
 	local function perLevel(name)
 		if index[name] then return index[name] end
@@ -1426,6 +1432,11 @@ local function moddedSkill(skill, entry)
 			numbers.statInterpolation[i] = 1
 		end
 		return i
+	end
+	-- What 1 of a stat that grows with who uses the skill is worth at a level. The stats themselves are rounded.
+	local function worth(level)
+		return calcLib.buildSkillInstanceStats({ level = level, quality = 0 }, { stats = { "one" }, constantStats = { }, baseEffectiveness = skill.baseEffectiveness,
+			incrementalEffectiveness = skill.incrementalEffectiveness, levels = { [level] = { 1e9, levelRequirement = new.levels[level].levelRequirement, statInterpolation = { 3 } } } }).one / 1e9
 	end
 	local before = { }
 	for level in pairs(new.levels) do
@@ -1458,8 +1469,12 @@ local function moddedSkill(skill, entry)
 					local now, was = wantedAt(name, level) - fixed, (before[level][name] or 0) - fixed
 					if now ~= was then
 						local interpolation = numbers.statInterpolation and numbers.statInterpolation[i]
-						if interpolation == 3 and was ~= 0 then
-							numbers[i] = numbers[i] * now / was
+						local total = interpolation == 3 and numbers[i] or 0
+						for _, other in ipairs(others[name] or { }) do total = total + (numbers.statInterpolation[other] == 3 and numbers[other] or 0) end
+						local factor = interpolation == 3 and total ~= 0 and now / (total * worth(level))
+						for _, other in ipairs(others[name] or { }) do numbers[other] = factor and numbers.statInterpolation[other] == 3 and numbers[other] * factor or 0 end
+						if factor then
+							numbers[i] = numbers[i] * factor
 						else
 							numbers[i] = now
 							numbers.statInterpolation = numbers.statInterpolation or { }

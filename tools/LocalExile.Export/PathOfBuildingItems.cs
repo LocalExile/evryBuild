@@ -406,7 +406,9 @@ static class PathOfBuildingItems
             foreach (var match in found)
             {
                 mods.Add((match.Mod, match.Lines.Any(i => i < unresolved.Count ? unresolved[i].Line.Fractured : translated[i - unresolved.Count].Line.Fractured)));
-                if (match.OutsideRoll && catalog.Modded?.Allows(match.Mod) != true)
+                if (match.Lost)
+                    warnings.Add($"{type.Name}: the game's own value is used for '{string.Join(", ", match.Lines.Select(i => texts[i].Text))}'.");
+                else if (match.OutsideRoll && catalog.Modded?.Allows(match.Mod) != true)
                     warnings.Add($"{type.Name}: kept a value beyond the game's own roll of '{string.Join(", ", match.Lines.Select(i => texts[i].Text))}'.");
             }
             var named = found.SelectMany(f => f.Lines).ToHashSet();
