@@ -75,7 +75,10 @@ SNAPSHOT = {
         # Mjolner's gem has no cost in the game either, which the server leaves out.
         'skills': {'SupportUniqueMjolnerLightningSpellsCastOnHit': {'cast': 1000, 'stats': {':requires': 1}}, 'Fireball': {'cast': 500, 'stats': {':requires': 1}}, 'EnduringCry': {'cast': 800, 'stats': {':requires': 16}}, 'FlamethrowerTrap': {'cast': 1000, 'stats': {':requires': 16, 'base_skill_effect_duration': 8000}}},
         # Of a wrong kind where evryBuild would only notice when it calculates.
-        'classes': {'Witch': {'strength': 14, 'dexterity': 14, 'intelligence': 32, 'life': 'abc', 'mana': 34}},
+        'classes': {'Witch': {'strength': 14, 'dexterity': 14, 'intelligence': 32, 'life': 'abc', 'mana': 34},
+            'Marauder': {'strength': 40, 'dexterity': 20, 'intelligence': 25, 'life': 138, 'mana': 134}},
+        'baseLevels': {'Metadata/Items/Rings/Ring1': {'name': 'Iron Ring', 'level': 33}},
+        'uniqueLevels': {'KaomsSign': {'name': "Kaom's Sign", 'base': 'Coral Ring', 'level': 44}},
         'cluster': {'alsoGrant': {'thousand': 2000}},
         'modifiers': {
             'TinctureCooldownRecovery1': {'hash': 42402, 'name': 'Lucid', 'domain': 34, 'type': 1, 'level': 1, 'group': 'TinctureCooldownRecovery',
@@ -84,6 +87,8 @@ SNAPSHOT = {
                 'stats': [['base_maximum_life', 200, 210]], 'weights': [['body_armour', 1000], ['default', 0]], 'tags': ['life']},
             **{id: {'hash': 3, 'name': 'Other', 'domain': 1, 'type': 1, 'level': 1, 'group': 'IncreasedLife', 'stats': [stat], 'weights': [['default', 1000]]}
                 for id, stat in (('IncreasedLife5', ['base_cannot_be_frozen', 1, 1]), ('IncreasedLife6', ['attack_speed_+%', 10, 15]), ('IncreasedLife7', ['base_maximum_life', -50, -40]))},
+            # One the game keeps for uniques, which a server lets items have.
+            'LocalIncreaseSocketedProjectileGemLevel1': {'hash': 58554, 'name': '', 'domain': 1, 'type': 3, 'level': 1, 'group': 'Any', 'stats': [['local_socketed_projectile_gem_level_+', 1, 1]], 'weights': [['default', 1000]]},
             **{id: {'hash': 4, 'name': '', 'domain': 1, 'type': 28, 'level': 1, 'group': 'TestExarch', 'stats': [['base_maximum_life', *roll]], 'weights': [['default', 1000]]}
                 for id, roll in (('TestExarchLife', (1, 2)), ('TestExarchMoreLife', (3, 4)))},
             'TestNewSuffix': {'hash': 2, 'name': 'of Tests', 'domain': 1, 'type': 2, 'level': 1, 'group': 'TestNewSuffix',
@@ -107,7 +112,7 @@ SNAPSHOT = {
                 'implicits': [], 'affixes': [3, 3]},
             **{f'Metadata/Items/Test/New{n}': {'name': 'New '+name, 'class': kind, 'domain': 1, 'tags': ['default'], 'level': 1, 'requires': [0, 0, 0], 'implicits': []}
                 for n, (name, kind) in enumerate(NEW_BASES)},
-            # Half of it is fine, and then there are no numbers of affixes.
+            # The numbers of its affixes are missing, so none of it is used.
             'Metadata/Items/Armours/Helmets/HelmetStr11': {'name': 'Eternal Burgonet', 'class': 'Helmet', 'domain': 1,
                 'tags': ['armour', 'default', 'helmet', 'str_armour', 'top_tier_base_item_type'], 'level': 69, 'requires': [1, 0, 0], 'implicits': [], 'affixes': [],
                 'armour': {'armour': [1, 2], 'evasion': [0, 0], 'energyShield': [0, 0], 'ward': [0, 0], 'block': 0}},
@@ -478,6 +483,16 @@ if moddedData.version then
 	local last for _, raw in pairs(data.uniques.modded) do if raw:match("^%s*Precursor's Emblem\n") then last = raw end end
 	result.lastByTitle = last ~= nil and main.uniqueDB.byTitle["precursor's emblem"].raw == new("Item"):Item(last, "UNIQUE").raw
 end
+result.bloodline = select(2, pcall(build.importTab.TreeVersionOf, build.importTab, { class = "Oshabi", league = "Ruthless" }))
+result.levels = { base = data.itemBases["Iron Ring"].req.level }
+for _, list in pairs(data.uniques) do
+	for _, raw in ipairs(type(list) == "table" and list or { }) do
+		if type(raw) == "string" and raw:find("^%s*Kaom's Sign\n") then result.levels.unique = raw:match("LevelReq: (%d+)") end
+	end
+end
+for _, class in pairs(build.spec.tree.classes) do
+	if class.name == "Marauder" then result.levels.class = { class.base_str, class.base_dex, class.base_int, class.moddedLife, class.moddedMana } end
+end
 io.stdout:write("\nRESULT ", require("dkjson").encode(result), "\n")
 '''
 
@@ -779,6 +794,13 @@ class Modded(unittest.TestCase):
         self.assertTrue(self.unusual['tooltip'])
         self.assertEqual([True], self.unusual['requirements'])
         self.assertEqual(True, self.unusual['timeless'][0], self.unusual['timeless'])
+
+    def test_a_class_that_is_a_bloodline_is_told(self):
+        self.assertIn('Oshabi', self.modded['bloodline'])
+        self.assertNotIn('attempt to', self.modded['bloodline'])
+
+    def test_the_levels_of_bases_and_uniques_and_what_a_class_starts_with(self):
+        self.assertEqual({'base': 33, 'unique': '44', 'class': [40, 20, 25, 138, 134]}, self.modded['levels'])
 
     def test_a_timeless_jewel_on_a_notable_that_is_none_any_more(self):
         self.assertEqual(['Normal', True, True, False, True], self.unusual['vain'])

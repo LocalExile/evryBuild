@@ -1028,7 +1028,7 @@ local function usualBase(text)
 	return plain((text:gsub("%b{}", ""):gsub(" %(.+%)$", "")))
 end
 
--- The bases a text names, and how many choices it has besides the versions of the game.
+-- The bases a text names.
 local function basesOf(raw)
 	local found, line = { }, 0
 	for text in raw:gmatch("[^\n]+") do

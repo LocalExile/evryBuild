@@ -232,7 +232,8 @@ function ImportTabClass:TreeVersionOf(charData)
 		if not tree then return end
 		if tree.classNameMap[class] then return class end
 		local entry = tree.ascendNameMap[id or class]
-		return entry and (id or entry.ascendClass.name == class) and entry.ascendClass.name
+		-- Those of a bloodline have no class.
+		return entry and type(entry.classId) == "number" and (id or entry.ascendClass.name == class) and entry.ascendClass.name
 	end
 	local treeVersion, name
 	for _, version in ipairs(ruthless == "" and { latestTreeVersion, baseTreeVersion, baseTreeVersion.."_alternate" } or { baseTreeVersion..ruthless, baseTreeVersion..ruthless.."_alternate" }) do

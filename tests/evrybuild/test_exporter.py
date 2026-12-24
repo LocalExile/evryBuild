@@ -302,6 +302,21 @@ class ItemSendTests(ExportBase):
         self.assertTrue(self.send('item-send',name='Gone',item=item,previewKey=preview['previewKey'])['ok'])
         self.assertEqual([],self.saved('Gone')['Inventories']['0'][-1]['Item']['Mods'])
 
+    def test_a_crafted_affix_that_became_another_kind_is_kept_and_told(self):
+        def stats(low,high): return {**{f'StatsKey{i}':0 if i==1 else None for i in range(1,9)},**{f'Stat{i}{end}':value if i==1 else 0 for i in range(1,9) for end,value in (('Min',low),('Max',high))}}
+        self.table('Stats',[{'Id':'base_maximum_life','IsLocal':False}])
+        self.table('Mods',[dict(Id='IncreasedLife1',HASH16=77,Name='Hale',Domain=1,GenerationType=1,Level=1,Families=[],SpawnWeight_TagsKeys=[],SpawnWeight_Values=[],
+            GenerationWeight_TagsKeys=[],GenerationWeight_Values=[],IsEssenceOnlyModifier=False,**stats(10,24))])
+        item='Rarity: MAGIC\nIron Ring\nCrafted: true\nPrefix: {range:0.5}IncreasedLife1\nImplicits: 0\n{prefix}+17 to maximum Life'
+        folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
+        for domain,type in ((1,2),(3,1)):
+            (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{'modifiers':{'IncreasedLife1':{'hash':77,'name':'Hale','domain':domain,'type':type,'level':1,'group':'','stats':[['base_maximum_life',10,24]]}}}}))
+            name=f'Kind{domain}'; self.character(name); preview=self.send(name=name,item=item); self.assertTrue(preview['ok'],preview)
+            self.assertTrue(any("kept 'IncreasedLife1'" in w for w in preview['warnings']),preview['warnings'])
+            self.assertTrue(self.send('item-send',name=name,item=item,previewKey=preview['previewKey'])['ok'])
+            self.assertEqual([17],self.saved(name)['Inventories']['0'][-1]['Item']['Mods'][0]['Values'])
+        self.assertIn('is not a suffix',self.send(item=item.replace('Prefix:','Suffix:'))['error'])
+
     def test_a_choice_of_modifiers_is_taken_as_selected(self):
         def stats(low,high): return {**{f'StatsKey{i}':0 if i==1 else None for i in range(1,9)},**{f'Stat{i}{end}':value if i==1 else 0 for i in range(1,9) for end,value in (('Min',low),('Max',high))}}
         self.table('Stats',[{'Id':'base_maximum_life','IsLocal':False}])
@@ -413,14 +428,23 @@ class ItemSendTests(ExportBase):
             'mods':[{'id':'Life','stats':[['base_maximum_life',900,1000]]},{'id':'OnlyTheServers','stats':[]}],
             'groups':[{'count':1,'options':[{'id':'Speed','stats':[['speed',5,7]]}]},{'count':1,'options':[{'id':'NoSockets','stats':[]},{'id':'Life','stats':[]}]}]}}}}))
         mods,warnings=sent('After')
+        # Its Foulborn copy is the same unique.
+        self.character('Foul'); foul=self.send(name='Foul',item='Rarity: UNIQUE\nFoulborn Fixture\nIron Ring'); self.assertTrue(any("doesn't have 1 of them" in w for w in foul['warnings']),foul)
         self.character('Checked'); self.assertTrue(self.send(name='Checked',item='Rarity: UNIQUE\nFixture\nIron Ring')['incompleteUnique'])
         self.assertEqual([('Life',[1000]),('Speed',[7])],mods); self.assertTrue(any("doesn't have 1 of them" in w for w in warnings),warnings)
 
-    def ordinary_unique(self, stats, mods, own, text):
+    def test_a_roll_keeps_the_decimals_of_its_range(self):
+        # evryBuild shows half of 0.3% to 0.5% as 0.4%, and half of 0.4% to 0.5% as 0.45%.
+        leech,chaos='LifeLeechPermyriadUnique__7','ChaosDamageLifeLeechPermyriadUnique__3'
+        self.assertEqual([(leech,[40]),(chaos,[45])],self.ordinary_unique([False,False],[(leech,3,(0,30,50)),(chaos,3,(1,40,50))],[leech,chaos],
+            'Implicits: 0\n{range:0.5}(0.3-0.5)% of Physical Attack Damage Leeched as Life\n{range:0.5}(0.4-0.5)% of Chaos Damage Leeched as Life',
+            ['life_leech_from_physical_attack_damage_permyriad','base_life_leech_from_chaos_damage_permyriad']))
+
+    def ordinary_unique(self, stats, mods, own, text, names=None):
         def mod(id,hash16,type,*stats): return dict(Id=id,HASH16=hash16,Name='',Domain=1,GenerationType=type,Level=1,Families=[],SpawnWeight_TagsKeys=[],SpawnWeight_Values=[],
             GenerationWeight_TagsKeys=[],GenerationWeight_Values=[],IsEssenceOnlyModifier=False,**{f'StatsKey{i+1}':stats[i][0] if i<len(stats) else None for i in range(8)},
             **{f'Stat{i+1}{end}':stats[i][1+(end=='Max')] if i<len(stats) else 0 for i in range(8) for end in ('Min','Max')})
-        self.table('Stats',[{'Id':f'stat{i}','IsLocal':local} for i,local in enumerate(stats)]); self.table('Mods',[mod(id,100+i,*rest) for i,(id,*rest) in enumerate(mods)])
+        self.table('Stats',[{'Id':names[i] if names else f'stat{i}','IsLocal':local} for i,local in enumerate(stats)]); self.table('Mods',[mod(id,100+i,*rest) for i,(id,*rest) in enumerate(mods)])
         self.table('Words',[{'Text':'Fixture','HASH32':5,'Wordlist':6}]); self.table('UniqueStashLayout',[{'WordsKey':0,'ItemVisualIdentityKey':0}])
         with connect(self.data/'world.db') as world:
             world.execute('CREATE TABLE catalog_entries(kind TEXT,key TEXT,payload TEXT,enabled INTEGER)')

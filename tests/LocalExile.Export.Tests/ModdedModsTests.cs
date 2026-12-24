@@ -108,6 +108,17 @@ public sealed class ModdedModsTests : IDisposable
     }
 
     [Fact]
+    public void ASectionOrANameThatCannotBeReadDoesNotTakeTheOthersAlong()
+    {
+        var named = Load("""{"Bad":5,"MyRing":["life"]}""");
+        Assert.Equal("{modded:MyRing;life=1}", named.Line("MyRing", [1]));
+        Assert.Contains("Bad", Assert.Single(named.Unread));
+        var modded = Changed("""{"bases":[],"baseLevels":{"B":{"level":3}}}""");
+        Assert.Equal(3, modded.BaseLevels["B"]);
+        Assert.Contains("bases", modded.Unread[^1]);
+    }
+
+    [Fact]
     public void ABaseWithoutANameIsLeftOut()
     {
         var modded = Changed("""{"bases":{"A":{"name":" ","tags":[],"implicits":[]},"B":{"name":"B","tags":[],"implicits":[]}}}""");

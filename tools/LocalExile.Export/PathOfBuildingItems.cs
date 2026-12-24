@@ -316,9 +316,14 @@ static class PathOfBuildingItems
                     removedAffix = true;
                     continue;
                 }
-                if (mod.GenerationType != (field == "Prefix" ? 1 : 2)) throw new ArgumentException($"{text} is not a {field.ToLowerInvariant()}");
-                if (mod.Domain != type.ModDomain && mod.Domain != 9)
-                    throw new ArgumentException($"{text} is not an item modifier for {type.Name}");
+                bool Is(ModCatalog.Mod kind) => kind.GenerationType == (field == "Prefix" ? 1 : 2);
+                bool Fits(ModCatalog.Mod kind) => kind.Domain == type.ModDomain || kind.Domain == 9;
+                // The item can be older than the server's change of what kind of modifier it is.
+                var before = catalog.Modded?.Modifiers.ContainsKey(mod.Id) == true ? catalog.GameMods.ById(text) : null;
+                if (!(Is(mod) && Fits(mod)) && before is not null && Is(before) && Fits(before))
+                    warnings.Add($"{type.Name}: kept '{text}', which the server doesn't have as a {field.ToLowerInvariant()} of this item any more.");
+                else if (!Is(mod)) throw new ArgumentException($"{text} is not a {field.ToLowerInvariant()}");
+                else if (!Fits(mod)) throw new ArgumentException($"{text} is not an item modifier for {type.Name}");
                 if (ranges.Length > 1 && ranges.Any(r => r != ranges[0]))
                     throw new ArgumentException($"{text} has independent rolls which cannot be mapped safely to native stat order");
                 double range = ranges.Length == 0 ? 0.5 : ranges[0];
@@ -405,8 +410,7 @@ static class PathOfBuildingItems
                 }
                 roll = rawMod.Range;
             }
-            var line = rawMod with { Text = Ranges.Replace(rawMod.Text, m => Math.Floor(double.Parse(m.Groups[1].Value, Invariant)
-                + (double.Parse(m.Groups[2].Value, Invariant) - double.Parse(m.Groups[1].Value, Invariant)) * roll + 0.5).ToString(Invariant)) };
+            var line = rawMod with { Text = Ranges.Replace(rawMod.Text, m => Rolled(m.Groups[1].Value, m.Groups[2].Value, roll)) };
             if (line.Derived && (directMods.Count > 0 || removedAffix)) continue; // These lines are generated from the exact Prefix/Suffix ids.
             try { translated.Add((line, ResolveMod(line, type, item, catalog, warnings))); }
             catch (PathOfBuildingUnsupportedException e) { unresolved.Add((line, e.Message)); }
@@ -446,7 +450,7 @@ static class PathOfBuildingItems
             Mods = [.. mods.Where(m => m.Fractured).Concat(mods.Where(m => !m.Fractured)).Select(m => m.Mod)],
             FracturedCount = checked((byte)mods.Count(m => m.Fractured && m.Mod.Section == ModSection.Explicit)),
         };
-        item = WithHiddenDefenceMod(item, type, title, catalog.Mods);
+        item = WithHiddenDefenceMod(item, type, title, catalog.Mods, catalog.Modded);
         if (exportedLevelRequirement is int required && required != ItemModStats.LevelRequirement(item, type.DropLevel, catalog.Mods))
         {
             if (!omittedModifiers)
@@ -486,6 +490,14 @@ static class PathOfBuildingItems
         return (type, item);
     }
 
+    // With one decimal more than the range has, as evryBuild shows it: half of a leech of 0.4% to 0.5% is 0.45%, not 0%.
+    static string Rolled(string low, string high, double roll)
+    {
+        int decimals = Math.Min(8, new[] { low, high }.Max(n => n.Contains('.') ? n.Length - n.IndexOf('.') : 0));
+        double scale = Math.Pow(10, decimals), min = Math.Round(double.Parse(low, Invariant) * scale), max = Math.Round(double.Parse(high, Invariant) * scale);
+        return (Math.Floor(min + (max - min) * roll + 0.5) / scale).ToString(Invariant);
+    }
+
     static (string Text, HashSet<string> Flags, double[] Ranges) ReadTags(string raw, Func<int[], int[], bool> selected)
     {
         var flags = new HashSet<string>(StringComparer.Ordinal);
@@ -516,7 +528,7 @@ static class PathOfBuildingItems
 
     // PoB omits hidden zero-ES modifiers and zero-valued defence lines from these unique exports.
     // Restore only verified native identities, before matching displayed defences or level requirements.
-    static Item WithHiddenDefenceMod(Item item, ItemCatalog.BaseType type, string? title, ModCatalog mods)
+    static Item WithHiddenDefenceMod(Item item, ItemCatalog.BaseType type, string? title, ModCatalog mods, ModdedMods? modded)
     {
         if (item.Rarity != ItemRarity.Unique) return item;
         var identity = title switch
@@ -530,12 +542,15 @@ static class PathOfBuildingItems
         if (type.Id != "Metadata/Items/Armours/BodyArmours/" + identity.Base)
             throw new ArgumentException($"unique '{title}' does not match this native base");
         var mod = mods.ById(identity.Mod);
-        if (mod is null || mod.Stats.Count != 1
+        // A server can take it away, or give it more to do.
+        if (modded?.Removed.Contains(identity.Mod) == true) return item;
+        bool changed = modded?.Modifiers.ContainsKey(identity.Mod) == true;
+        if (mod is null || !changed && (mod.Stats.Count != 1
             || mod.Stats[0].Id != "local_unique_tabula_rasa_no_requirement_or_energy_shield"
-            || mod.Stats[0].Min != 1 || mod.Stats[0].Max != 1)
+            || mod.Stats[0].Min != 1 || mod.Stats[0].Max != 1))
             throw new ArgumentException($"the hidden defence modifier for '{title}' is unavailable in this client's data");
         return item.Mods.Any(m => m.Hash == mod.Hash) ? item
-            : item with { Mods = [.. item.Mods, new(ModSection.Hidden, mod.Hash, [1])] };
+            : item with { Mods = [.. item.Mods, new(ModSection.Hidden, mod.Hash, [.. mod.Stats.Select(s => s.Max)])] };
     }
 
     static Item WithName(Item item, string title, string folder, List<string> warnings)

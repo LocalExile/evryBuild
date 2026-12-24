@@ -59,8 +59,9 @@ sealed class ModdedMods
         };
     }
 
+    /// <summary>A Foulborn unique is its ordinary one with other modifiers.</summary>
     public Unique? Changed(string name, ItemCatalog.BaseType type) => Uniques.FirstOrDefault(u =>
-        u.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && (u.Base == type.Name || u.Variants.Any(v => v.Base == type.Name)));
+        u.Name.Equals(name.StartsWith("Foulborn ", StringComparison.Ordinal) ? name["Foulborn ".Length..] : name, StringComparison.OrdinalIgnoreCase) && (u.Base == type.Name || u.Variants.Any(v => v.Base == type.Name)));
 
     /// <summary>The game's modifiers the server doesn't have.</summary>
     public HashSet<string> Removed { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -82,8 +83,10 @@ sealed class ModdedMods
         var modded = new ModdedMods();
         Read(folder, "modifiers.json", root =>
         {
-            foreach (var mod in root.EnumerateObject()) modded._stats[mod.Name] = [.. mod.Value.EnumerateArray().Select(s => s.GetString() ?? "")];
-        }, () => modded.Unread = ["The names of the server's modifiers could not be read from mods/evrybuildsync/modifiers.json: an import can leave some out, and Export and Send can lack values."]);
+            foreach (var mod in root.EnumerateObject())
+                try { modded._stats[mod.Name] = [.. mod.Value.EnumerateArray().Select(s => s.GetString() ?? "")]; }
+                catch (Exception e) when (Unreadable(e)) { modded.Unread = [.. modded.Unread, $"The names of the server's modifier {mod.Name} could not be read."]; }
+        }, () => modded.Unread = [.. modded.Unread, "The names of the server's modifiers could not be read from mods/evrybuildsync/modifiers.json: an import can leave some out, and Export and Send can lack values."]);
         Read(folder, "modded.json", root =>
         {
             int format = root.GetProperty("format").GetInt32();
@@ -106,6 +109,7 @@ sealed class ModdedMods
     void Each(JsonElement changed, string kind, Action<string, JsonElement> read)
     {
         if (!changed.TryGetProperty(kind, out var entries)) return;
+        if (entries.ValueKind != JsonValueKind.Object) { Unread = [.. Unread, $"The server's changes of {kind} could not be read."]; return; }
         foreach (var entry in entries.EnumerateObject())
             try { read(entry.Name, entry.Value); }
             catch (Exception e) when (Unreadable(e)) { Unread = [.. Unread, $"The server's change of {entry.Name} ({kind}) could not be read."]; }

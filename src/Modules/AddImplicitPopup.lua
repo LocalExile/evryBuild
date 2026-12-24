@@ -48,7 +48,7 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 		local groupIndexes = {}
 		if sourceId == "EXARCH" or sourceId == "EATER" then
 			for i, mod in pairs(displayItem.affixes) do
-				if displayItem:GetModSpawnWeight(mod) > 0 and sourceId:lower() == mod.type:lower() then
+				if mod.type and sourceId:lower() == mod.type:lower() and displayItem:GetModSpawnWeight(mod) > 0 then
 					local modLabel = table.concat(mod, "/")
 					local group = mod.group:gsub("PinnaclePresence", ""):gsub("UniquePresence", "")
 					if not groupIndexes[group] then
