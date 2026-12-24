@@ -623,8 +623,13 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 			form.dn, form.name, form.type = node.clusterForm.name, node.clusterForm.name, node.clusterForm.type
 			form.isNotable, form.isKeystone, form.isMastery, form.isJewelSocket = form.type == "Notable" or nil, form.type == "Keystone" or nil, nil, nil
 			form.sd, form.stats = copyTable(node.sd), copyTable(node.stats)
+			form.keystoneMod = nil
 			self:ProcessStats(form)
 			self.clusterNodeMap[form.dn] = form
+			-- What a keystone does is looked up by its name.
+			if form.type == "Keystone" and not self.keystoneMap[form.dn] then
+				self.keystoneMap[form.dn], self.keystoneMap[form.dn:lower()] = form, form
+			end
 		end
 	end
 

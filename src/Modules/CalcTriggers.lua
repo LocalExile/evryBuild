@@ -1309,11 +1309,13 @@ local configTable = {
 		if not GlobalCache.cachedData[env.mode][uuid] or env.mode == "CALCULATOR" then
 			calcs.buildActiveSkill(env, env.mode, env.player.mainSkill, uuid, {uuid})
 		end
-		env.player.mainSkill.skillData.triggerRateCapOverride = 1 / GlobalCache.cachedData[env.mode][uuid].Env.player.output.Duration
+		-- Without a duration it is over within a server tick.
+		local duration = m_max(GlobalCache.cachedData[env.mode][uuid].Env.player.output.Duration or 0, data.misc.ServerTickTime)
+		env.player.mainSkill.skillData.triggerRateCapOverride = 1 / duration
 		if env.player.breakdown then
 			env.player.breakdown.SkillTriggerRate = {
 				s_format("Shattershard uses duration as pseudo cooldown"),
-				s_format("1 / %.2f ^8(Shattershard duration)", GlobalCache.cachedData[env.mode][uuid].Env.player.output.Duration),
+				s_format("1 / %.2f ^8(Shattershard duration)", duration),
 				s_format("= %.2f ^8per second", env.player.mainSkill.skillData.triggerRateCapOverride),
 			}
 		end

@@ -137,7 +137,7 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
             Enumerable.Range(0, tokens.Length).Sum(i => tokens[i].Distance(numbers[i])), astray, untold, unread, precision) : null;
     }
 
-    // Tenths, hundredths, per minute for per second, milliseconds, and the leech of old uniques.
+    // Fifths, tenths, hundredths, per minute for per second, milliseconds, and the leech of old uniques.
     static readonly double[] Units = [5, 10, 60, 100, 500, 1000];
 
     static (int[] Values, (double, double)[] Astray, int[] Untold, bool Unread, double[] Precision)? StatValues(ModCatalog.Mod mod, Token[] tokens, double[] numbers)
@@ -147,8 +147,8 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         var precision = new double[mod.Stats.Count];
         // Null: more than an item can save.
         static int? Whole(double value) => Math.Round(value, MidpointRounding.AwayFromZero) is >= int.MinValue and <= int.MaxValue and var whole ? (int)whole : null;
-        // Texts have one decimal or more in larger units.
-        static double Within(double scale) => Math.Abs(scale) > 1 + 1e-6 ? Math.Abs(scale) * 0.0501 : 0;
+        // Texts have one decimal or more in larger units, and both the range and the roll in it are rounded.
+        static double Within(double scale) => Math.Abs(scale) > 1 + 1e-6 ? Math.Abs(scale) * 0.1001 : 0;
         // A displayed range equal to the stat's, or its negative ("reduced" shows a negative stat as a positive number).
         for (int s = 0; s < values.Length; s++)
         {
@@ -192,7 +192,8 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         // The only one left can be in other units: 20 seconds for 20000.
         bool Changed(int token) => Math.Abs(numbers[token] - tokens[token].Low) > 1e-6;
         int[] changed = [.. free.Where(i => tokens[i].Low == tokens[i].High && Changed(i))];
-        int[] left = [.. Enumerable.Range(0, values.Length).Where(s => values[s] is null && mod.Stats[s].Min != 0)];
+        // A chance of 100% that the text doesn't show is none of its numbers: "Cast Level 20 Fire Burst on Hit".
+        int[] left = [.. Enumerable.Range(0, values.Length).Where(s => values[s] is null && mod.Stats[s] is { Min: not 0 } stat && !(stat.Min == 100 && stat.Id.Contains('%')))];
         if (changed is [var last] && left is [var only] && tokens[last].Low != 0)
         {
             // The same as before: the number is of something else, or too close to tell.

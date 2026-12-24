@@ -11,7 +11,7 @@ public sealed class ModTextTests : IDisposable
 
     static readonly (string Id, bool Local)[] Stats =
     [
-        ("local_armour", true), ("armour", false), ("local_es", true), ("leech", false), ("recovery", false), ("life", false),
+        ("local_armour", true), ("armour", false), ("local_es", true), ("leech", false), ("recovery", false), ("life", false), ("burst_on_hit_%", false),
     ];
 
     public ModTextTests()
@@ -57,6 +57,9 @@ public sealed class ModTextTests : IDisposable
             Row(17, "Echo", 3, 1, (5, 7, 7)),
             Row(18, "Pair", 3, 1, (4, 800, 800), (5, 7, 7)),
             Row(19, "OldLeech", 3, 1, (3, 10, 10)),
+            Row(20, "Burst20", 3, 1, (6, 100, 100)),
+            Row(21, "Burst10", 3, 1, (6, 100, 100)),
+            Row(22, "Burst1", 3, 1, (6, 100, 100)),
         }));
         mods = new ModCatalog(folder);
     }
@@ -82,6 +85,9 @@ public sealed class ModTextTests : IDisposable
         ["Echo"] = ["Supported by Level 3 Echo"],
         ["Pair"] = ["Radius of 40, Level 3 Pair"],
         ["OldLeech"] = ["2% of Old Damage Leeched"],
+        ["Burst20"] = ["Cast Level 20 Burst on Hit"],
+        ["Burst10"] = ["Enemies Explode, dealing 10% of their Life"],
+        ["Burst1"] = ["Trigger a Burst, with a 1 second Cooldown"],
         ["Named"] = ["With 40 Intelligence, 5 Spectres follow"],
         ["FixedLife"] = ["+1000 to total Life"],
         ["FlaskImmunity"] = ["Grants Immunity to Bleeding for (6-8) seconds if used while Bleeding", "Grants Immunity to Corrupted Blood for (6-8) seconds if used while affected by Corrupted Blood"],
@@ -135,6 +141,10 @@ public sealed class ModTextTests : IDisposable
     [InlineData("Twins", 116, "[\"recovery\",-13],[\"life\",-13]", "Nearby Enemies have -9% to Resistance", new[] { -9, -9 }, false)]
     [InlineData("Twins", 116, "[\"recovery\",-13],[\"life\",-13]", "Nearby Enemies have -13% to Resistance", new[] { -13, -13 }, false)]
     [InlineData("Echo", 117, "[\"life\",9]", "Supported by Level 3 Echo", new[] { 9 }, true)]
+    // A number that would be the chance in fifths, tenths or hundredths.
+    [InlineData("Burst20", 120, "[\"burst_on_hit_%\",50]", "Cast Level 20 Burst on Hit", new[] { 50 }, true)]
+    [InlineData("Burst10", 121, "[\"burst_on_hit_%\",50]", "Enemies Explode, dealing 10% of their Life", new[] { 50 }, true)]
+    [InlineData("Burst1", 122, "[\"burst_on_hit_%\",50]", "Trigger a Burst, with a 1 second Cooldown", new[] { 50 }, true)]
     public void A_text_from_before_the_servers_change_keeps_its_value_or_is_told(string id, int hash, string stats, string line, int[] values, bool told)
     {
         string data = Directory.CreateDirectory(Path.Combine(folder, "mods", "evrybuildsync")).FullName;

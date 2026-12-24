@@ -330,6 +330,14 @@ class ItemSendTests(ExportBase):
         # Another affix with the server's number, and two affixes in one line.
         self.assertTrue(told('IncreasedLife1',1,'base_maximum_life',17,17,'Prefix: {range:0.5}IncreasedLife1\nPrefix: {range:0.5}IncreasedMana1','{prefix}+12 to maximum Life\n{prefix}+17 to maximum Mana'))
         self.assertFalse(told('IncreasedLife1',1,'base_maximum_life',200,210,'Prefix: {range:0.5}IncreasedLife1\nPrefix: {range:0.5}IncreasedLife2','{prefix}+237 to maximum Life'))
+        # Two stats of one wording, each in a line of its own.
+        self.assertFalse(told('IncreasedLife1',1,'base_maximum_life',17,17,'Prefix: {range:0.5}IncreasedLife1','{prefix}+30 to maximum Life\n{prefix}+17 to maximum Life'))
+        # 3343 for each minute is 55.7 for each second, but both the range and the roll are rounded.
+        self.assertFalse(told('LifeRegeneration1',2,'base_life_regeneration_rate_per_minute',3343,3343,'Suffix: {range:0.5}LifeRegeneration1','{suffix}Regenerate 55.8 Life per second'))
+
+    def test_a_number_no_item_can_save_is_skipped(self):
+        reply=self.send(item='Rarity: MAGIC\nIron Ring\nImplicits: 0\n+99999999999 to maximum Life'); self.assertTrue(reply['ok'],reply)
+        self.assertTrue(any('99999999999' in w for w in reply['warnings']),reply['warnings'])
 
     def test_a_crafted_affix_that_became_another_kind_is_kept_and_told(self):
         def stats(low,high): return {**{f'StatsKey{i}':0 if i==1 else None for i in range(1,9)},**{f'Stat{i}{end}':value if i==1 else 0 for i in range(1,9) for end,value in (('Min',low),('Max',high))}}

@@ -718,7 +718,8 @@ def skill(stat): return {'cast': 1000, 'stats': {':requires': 1, 'x': stat}}
 EDGES = {'format': 1, 'changed': {
     'skills': {'TestUnmarked': skill(50), 'TestMixed': skill(1000), 'TestStill': skill(20)},
     'passives': {'start': {'skill': 54447, 'name': 'WITCH', 'stats': [], 'icon': '', 'links': [WILDWOOD, 57264]}, # without a place, as one that was taken out
-        'cluster_notable': {'skill': 45128, 'name': 'Fanned', 'stats': [['base_maximum_life', 70]], 'icon': '', 'links': [], 'at': [-13000, -13000, 0, 0]}},
+        'cluster_notable': {'skill': 45128, 'name': 'Fanned', 'stats': [['base_maximum_life', 70]], 'icon': '', 'links': [], 'at': [-13000, -13000, 0, 0]},
+        'cluster_keystone': {'skill': 12953, 'name': 'Disciple', 'stats': [['base_maximum_life', 60]], 'icon': '', 'links': [], 'at': [-13000, 13000, 0, 0]}},
     'uniques': {f'Twin{n}': {'name': 'Twin Band', 'base': base, 'implicits': [], 'mods': [stat_mod('base_maximum_life', n, n)]} for n, base in ((1, 'Iron Ring'), (2, 'Iron Ring'), (3, 'Coral Ring'))},
     'uniqueLevels': {'Twin': {'name': 'Twin Band', 'base': 'Iron Ring', 'level': 44}}}, 'removed': {}, 'grants': {}}
 EDGES_SCRIPT = r"""
@@ -735,7 +736,10 @@ local ok, linked = pcall(function() return new("PassiveTree"):PassiveTree(modded
 moddedData.PatchTree = patch
 result.start = { tree.nodes[54447].type, ok or tostring(linked), ok and isValueInArray(linked.nodes[54447].linkedId, 99999) == nil and isValueInArray(linked.nodes[54447].linkedId, 99998) == nil, ok and #linked.nodes[54447].linkedId > 0 }
 local form, node = tree.clusterNodeMap["Fan the Flames"], tree.nodes[45128]
-result.form = { form.name, form.isNotable == true, node.name, node.isNotable == true, form.sd[1], form.sd ~= node.sd, form.modList ~= node.modList, form.modKey == node.modKey }
+result.form = { form.name, form.isNotable == true, node.name, node.isNotable == true, form.sd[1], form.sd ~= node.sd, form.modList ~= node.modList, form.modKey == node.modKey, next(form.out) == nil and form.out ~= node.out }
+local kitava = tree.clusterNodeMap["Disciple of Kitava"]
+local before, after = build.calcsTab:GetMiscCalculator()
+result.keystone = { kitava.type, before({ addNodes = { [kitava] = true } }).Life - after.Life }
 for _, raw in ipairs(data.uniques.modded) do if raw:find("Twin Band", 1, true) then table.insert(result.levels, { raw:match("%+(%d+) to maximum Life"), raw:match("LevelReq: (%d+)") or "" }) end end
 table.sort(result.levels, function(a, b) return a[1] < b[1] end)
 local fake = { skills = {
@@ -765,7 +769,18 @@ build.calcsTab.mainEnv.modDB:NewMod("OmniscienceRequirements", "FLAG", true, "Te
 local tooltip = new("Tooltip"):Tooltip()
 build:AddRequirementsToTooltip(tooltip, 1, 100, 0, 0)
 result.omni = ""
+new("CompareEntry"); common.classes.CompareEntry.AddRequirementsToTooltip(build, tooltip, 1, 100, 0, 0)
 for _, line in ipairs(tooltip.lines) do result.omni = result.omni..tostring(line.text) end
+newBuild()
+local shield = new("Item"):Item("Rarity: UNIQUE\nShattershard\nCrimson Round Shield\nImplicits: 0\nTrigger Level 20 Shield Shatter when you Block")
+build.itemsTab:AddItem(shield); build.itemsTab.slots["Weapon 2"]:SetSelItemId(shield.id)
+build.configTab.modList:NewMod("Duration", "BASE", -1000, "Test")
+result.shatter = { pcall(function()
+	build.buildFlag = true; runCallback("OnFrame"); build.mainSocketGroup = #build.skillsTab.socketGroupList; build.calcsTab:BuildOutput()
+	local rate = build.calcsTab.mainOutput.SkillTriggerRate or build.calcsTab.mainOutput.CombinedDPS
+	return rate == rate and rate < math.huge
+end) }
+result.shatter[3] = build.calcsTab.mainEnv.player.mainSkill.activeEffect.grantedEffect.name
 local order = { }
 for i, value in ipairsYield({ "a", "b", "c" }) do order[i] = value end
 result.order = table.concat(order)
@@ -888,7 +903,9 @@ class Modded(unittest.TestCase):
         self.assertEqual(['ClassStart', True, True, True], self.edges['start'])
 
     def test_a_cluster_jewels_notable_has_its_own_tables(self):
-        self.assertEqual(['Fan the Flames', True, 'Fanned', False, '+70 to maximum Life', True, True, True], self.edges['form'])
+        self.assertEqual(['Fan the Flames', True, 'Fanned', False, '+70 to maximum Life', True, True, True, True], self.edges['form'])
+        self.assertEqual('Keystone', self.edges['keystone'][0])
+        self.assertGreaterEqual(self.edges['keystone'][1], 60)
 
     def test_every_unique_of_the_name_and_base_gets_the_level(self):
         self.assertEqual([['1', '44'], ['2', '44'], ['3', '']], self.edges['levels'])
@@ -908,6 +925,9 @@ class Modded(unittest.TestCase):
     def test_requirements_that_no_omniscience_can_satisfy(self):
         self.assertNotRegex(self.edges['omni'], r'inf|nan|Omni')
         self.assertEqual('abc', self.edges['order'])
+
+    def test_shield_shatter_without_a_duration(self):
+        self.assertEqual([True, True, 'Shield Shatter'], self.edges['shatter'])
 
     def test_a_class_that_is_a_bloodline_is_told(self):
         self.assertIn('Oshabi', self.modded['bloodline'])

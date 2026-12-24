@@ -607,9 +607,25 @@ static class PathOfBuildingItems
     static bool Shows(List<ModText.Line> lines, string id, IReadOnlyList<int> values, ItemMod[] affixes, ItemCatalog catalog)
     {
         if (catalog.Mods.ById(id) is { } own && catalog.GameMods.ById(id) is { } game && catalog.Modded?.Keeps(game) == true && own.Stats.Count == game.Stats.Count
-            && ModText.Embedded.Read(game, ModSection.Explicit, lines) is { } text)
+            && ModText.Embedded.Read(game, ModSection.Explicit, lines) is { } first)
         {
-            var numbers = text.Lines.SelectMany(i => ModText.Numbers(lines[i].Text)).Select(Math.Abs).ToHashSet();
+            // Another stat can have the same wording, in a line of its own.
+            var rest = lines.ToList();
+            for (var text = first; text is not null; text = ModText.Embedded.Read(game, ModSection.Explicit, rest))
+            {
+                if (Fits(text, rest)) return true;
+                if (text.Lines.Count == 0) break;
+                rest.RemoveAt(text.Lines[0]);
+            }
+            return false;
+        }
+        // The game's text doesn't have it: all there is to go by is the numbers.
+        var shown = lines.SelectMany(l => ModText.Numbers(l.Text)).Select(Math.Abs).ToHashSet();
+        return values.All(v => Math.Abs((long)v) <= 1 || shown.Contains(Math.Abs((double)v)));
+
+        bool Fits(ModText.Reading text, List<ModText.Line> of)
+        {
+            var numbers = text.Lines.SelectMany(i => ModText.Numbers(of[i].Text)).Select(Math.Abs).ToHashSet();
             return Enumerable.Range(0, values.Count).All(i =>
             {
                 if (text.Untold.Contains(i)) return Math.Abs((long)values[i]) <= 1 || own.Stats[i] == game.Stats[i] || numbers.Contains(Math.Abs((double)values[i]));
@@ -617,9 +633,6 @@ static class PathOfBuildingItems
                 return Math.Min(Math.Abs(text.Values[i] - (long)values[i]), Math.Abs(text.Values[i] - sum)) <= text.Precision[i];
             });
         }
-        // The game's text doesn't have it: all there is to go by is the numbers.
-        var shown = lines.SelectMany(l => ModText.Numbers(l.Text)).Select(Math.Abs).ToHashSet();
-        return values.All(v => Math.Abs((long)v) <= 1 || shown.Contains(Math.Abs((double)v)));
     }
 
     static ItemMod ResolveMod(ParsedMod line, ItemCatalog.BaseType type, Item item, ItemCatalog catalog, List<string> warnings)
@@ -654,6 +667,8 @@ static class PathOfBuildingItems
     // descriptions fail closed. Mod IDs, tiers and allowed rolled values still come from the installed client's tables.
     static IReadOnlyList<StatValue>? Translate(string text, ItemCatalog.BaseType type)
     {
+        // More than an item can save.
+        if (ModText.Numbers(text).Any(n => Math.Abs(n) > int.MaxValue)) return null;
         bool weapon = type.Components.Contains("Weapon");
         bool armour = type.Components.Contains("Armour");
         bool flask = type.Components.Contains("Flask");
