@@ -538,6 +538,11 @@ UNUSUAL = {'format': 1, 'changed': {'skills': unusual(0, 0, 0, 0),
     'passives': {'nested': {'skill': 36931, 'name': 'Small Jewel Socket', 'socket': True, 'stats': [], 'icon': '', 'links': [26725], 'at': [-6915.5, 2421.9, 2, 3]},
         # At the same place as another, and beside one that only a cluster jewel has.
         **{f'twin{n}': {'skill': 62010 + n, 'name': 'Twin', 'stats': [], 'icon': '', 'links': [62011 - n, 408], 'at': [9500, 9500, 0, 0]} for n in (0, 1)},
+        # Masteries that become something else, a socket far from everything, and a cluster jewel's notable on the tree.
+        'was_mastery': {'skill': 9586, 'name': 'Socket Now', 'socket': True, 'stats': [], 'icon': '', 'links': [62020], 'at': [13000, 13000, 0, 0]},
+        'was_mastery2': {'skill': 10141, 'name': 'Life Now', 'stats': [['base_maximum_life', 50]], 'icon': '', 'links': [], 'at': [-13000, 13000, 0, 0]},
+        'beside_socket': {'skill': 62020, 'name': 'Far Away', 'stats': [], 'icon': '', 'links': [65536], 'at': [11000, 11000, 0, 0]},
+        'cluster_notable': {'skill': 45128, 'name': 'Fanned', 'notable': True, 'stats': [['base_maximum_life', 70]], 'icon': '', 'links': [], 'at': [-13000, -13000, 0, 0]},
         # More than a build can be saved with.
         'large_id': {'skill': 65536, 'name': 'Large', 'stats': [], 'icon': '', 'links': [], 'at': [9600, 9600, 0, 0]},
         'by_nested': {'skill': 62005, 'name': 'Beside', 'stats': [], 'icon': '', 'links': [36931], 'at': [9000, 9000, 0, 0]},
@@ -584,6 +589,20 @@ for _, name in ipairs({ "Holy Flame Totem", "Storm Brand", "Unearth", "Explosive
 	end)
 	if not ok then result.skills[name] = tostring(err) elseif build.calcsTab.mainEnv == nil then result.skills[name] = "nothing calculated" end
 end
+local tree = spec.tree
+result.masteries = { tree.nodes[9586].type, tree.nodes[10141].type, tree.nodes[10141].sd[1], tree.nodes[62020] ~= nil }
+result.tooltip = pcall(function() build.treeTab.viewer:AddNodeName(new("Tooltip"):Tooltip(), spec.nodes[9586], build) end)
+result.timeless = { pcall(function() build.treeTab:FindTimelessJewel() end) }
+result.timeless[2] = tostring(result.timeless[2])
+main:ClosePopup()
+result.requirements = { pcall(function() for _, str in ipairs({ 0, 100 }) do build:AddRequirementsToTooltip(new("Tooltip"):Tooltip(), 1, str, 0, 0) end end) }
+newBuild(); spec = build.spec
+local socket = spec.nodes[2491]
+spec:AllocNode(socket)
+local jewel = new("Item"):Item("Rarity: RARE\nCluster\nLarge Cluster Jewel\nCluster Jewel Skill: affliction_fire_damage\nCluster Jewel Node Count: 8\nImplicits: 2\nAdds 8 Passive Skills\nAdded Small Passive Skills grant: 12% increased Fire Damage\n1 Added Passive Skill is Fan the Flames\n")
+build.itemsTab:AddItem(jewel, true); spec.jewels[2491] = jewel.id; spec:BuildClusterJewelGraphs()
+result.jewel = { }
+for id, node in pairs(spec.nodes) do if id >= 65536 and node.type == "Notable" then result.jewel = { node.dn, node.sd[1] } end end
 local twice = data.skills.ExsanguinateAltX
 result.twice = { }
 for i, level in ipairs({ 1, 20 }) do
@@ -715,6 +734,15 @@ class Modded(unittest.TestCase):
         for name, duration in self.unusual['parts'].items(): self.assertIsInstance(duration, (int, float), name)
         self.assertEqual(10, len(self.unusual['parts']))
         self.assertGreater(self.high['spellTotem'], self.unusual['spellTotem'])
+
+    def test_masteries_that_become_something_else(self):
+        self.assertEqual(['Socket', 'Normal', '+50 to maximum Life', True], self.unusual['masteries'])
+        self.assertTrue(self.unusual['tooltip'])
+        self.assertEqual([True], self.unusual['requirements'])
+        self.assertEqual(True, self.unusual['timeless'][0], self.unusual['timeless'])
+
+    def test_a_cluster_jewel_makes_a_notable_that_is_also_on_the_tree(self):
+        self.assertEqual(['Fan the Flames', '+70 to maximum Life'], self.unusual['jewel'])
 
     def test_a_skill_that_has_a_stat_twice(self):
         self.assertEqual([[1000, 2000]] * 2, self.unusual['twice'])

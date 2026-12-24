@@ -102,10 +102,12 @@ public sealed class ModTextTests : IDisposable
         Assert.False(found.Lost);
     }
 
-    [Fact]
-    public void Numbers_that_cannot_be_told_apart_are_lost_and_said_to_be()
+    [Theory]
+    [InlineData("With 50 Intelligence, 6 Spectres follow")]
+    [InlineData("With 50 Intelligence, 5 Spectres follow")]
+    public void Numbers_that_say_nothing_about_the_stats_are_lost_and_said_to_be(string line)
     {
-        var found = Assert.Single(Resolve(Ring, Rare, "With 50 Intelligence, 6 Spectres follow"));
+        var found = Assert.Single(Resolve(Ring, Rare, line));
         Assert.Equal([1], found.Mod.Values);
         Assert.True(found.Lost);
     }

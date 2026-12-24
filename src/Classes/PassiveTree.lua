@@ -614,6 +614,16 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 		self:ProcessNode(node)
 	end
 
+	-- What they put on the tree is still made by cluster jewels, which know it by the game's name.
+	for _, node in pairs(self.nodes) do
+		if node.clusterForm then
+			local form = copyTable(node, true)
+			form.__index, form.linkedId, form.g, form.group, form.x, form.y = form, { }, nil, nil, nil, nil
+			form.dn, form.type = node.clusterForm.name, node.clusterForm.type
+			self.clusterNodeMap[form.dn] = form
+		end
+	end
+
 	-- What a LocalExile server's mods renamed is also known by the game's name, unless another passive has it now.
 	for _, node in pairs(self.nodes) do
 		local name = node.formerName

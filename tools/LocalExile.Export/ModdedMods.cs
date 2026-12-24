@@ -87,7 +87,7 @@ sealed class ModdedMods
         Read(folder, "modded.json", root =>
         {
             int format = root.GetProperty("format").GetInt32();
-            if (format > 1) modded.Unread = ["The server's changes were left out: this evryBuild is older than its evryBuild Sync."];
+            if (format > 1) modded.Unread = [.. modded.Unread, "The server's changes were left out: this evryBuild is older than its evryBuild Sync."];
             else if (format < 1) throw new FormatException("no such format");
             if (format != 1) return;
             var changed = root.GetProperty("changed");

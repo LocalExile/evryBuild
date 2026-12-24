@@ -131,7 +131,7 @@ local shapes = {
 	ascendancies = record({ name = shape.text, character = shape.text }),
 	classes = record({ strength = shape.count, dexterity = shape.count, intelligence = shape.count, life = shape.number, mana = shape.number }),
 	passives = record({
-		skill = shape.passive, name = shape.text, stats = stats, ["at?"] = list(shape.number, 4), ["links?"] = list(shape.passive), ["icon?"] = shape.text,
+		skill = shape.passive, name = shape.text, stats = stats, ["at?"] = list(shape.number, 4), ["links?"] = list(shape.whole), ["icon?"] = shape.text,
 		["points?"] = shape.count, ["ascendancy?"] = shape.text, ["flavour?"] = shape.text, ["mastery?"] = shape.text, ["notable?"] = shape.truth,
 		["keystone?"] = shape.truth, ["socket?"] = shape.truth, ["choice?"] = shape.truth, ["option?"] = shape.truth, ["ascendancyStart?"] = shape.truth,
 	}),
@@ -594,17 +594,20 @@ function M:PatchTree(tree)
 				-- Items go on naming it as the game does.
 				node.formerName = node.name
 			end
+			if not node.group and (node.isNotable or node.isKeystone) then
+				node.clusterForm = { name = node.name, type = node.isKeystone and "Keystone" or "Notable" }
+			end
 			node.name, node.stats, node.reminderText = entry.name, passiveLines(entry), nil
 			if type(entry.icon) == "string" then node.icon = entry.icon:gsub("%.dds$", ".png") end
 			node.ascendancyName = ascendancy
 			node.isNotable, node.isKeystone = entry.notable, entry.keystone
 			if not entry.socket then noLongerSocket(tree, node, id) end
 			node.isJewelSocket, node.isAscendancyStart = entry.socket, entry.ascendancyStart
-			if entry.notable or entry.keystone then node.isMastery = nil end
 			node.isMultipleChoice, node.isMultipleChoiceOption = entry.choice, entry.option
 			node.grantedPassivePoints = entry.points
 			node.flavourText = entry.flavour and { (entry.flavour:gsub("\r", "")) } or nil
-			if entry.mastery and not node.isMastery then node.isMastery, node.masteryEffects = true, { } end
+			local mastery = entry.mastery and not (entry.socket or entry.notable or entry.keystone)
+			node.isMastery, node.masteryEffects = mastery and true or nil, mastery and (node.masteryEffects or { }) or nil
 			placeNode(tree, id, x, y, entry.at[3], entry.at[4])
 			if entry.ascendancyStart then starts[ascendancy] = tree.groups[node.group] end
 			linked[id] = numbers(entry.links)
@@ -1471,10 +1474,9 @@ local function moddedSkill(skill, entry)
 						local interpolation = numbers.statInterpolation and numbers.statInterpolation[i]
 						local total = interpolation == 3 and numbers[i] or 0
 						for _, other in ipairs(others[name] or { }) do total = total + (numbers.statInterpolation[other] == 3 and numbers[other] or 0) end
-						local factor = interpolation == 3 and total ~= 0 and now / (total * worth(level))
-						for _, other in ipairs(others[name] or { }) do numbers[other] = factor and numbers.statInterpolation[other] == 3 and numbers[other] * factor or 0 end
-						if factor then
-							numbers[i] = numbers[i] * factor
+						for _, other in ipairs(others[name] or { }) do numbers[other] = 0 end
+						if total ~= 0 then
+							numbers[i] = now / worth(level)
 						else
 							numbers[i] = now
 							numbers.statInterpolation = numbers.statInterpolation or { }

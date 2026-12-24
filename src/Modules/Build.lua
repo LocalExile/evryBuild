@@ -2168,8 +2168,9 @@ do
 				end
 			end
 			local omni = math.floor(highestAttribute * (100/omniSatisfy))
-			if omni and (omni > 0 or omni > self.calcsTab.mainOutput.Omni) then
-				t_insert(req, s_format("%s%d ^x7F7F7FOmni", main:StatColor(omni, 0, self.calcsTab.mainOutput.Omni), omni))
+			local has = self.calcsTab.mainOutput.Omni or 0
+			if omni and (omni > 0 or omni > has) then
+				t_insert(req, s_format("%s%d ^x7F7F7FOmni", main:StatColor(omni, 0, has), omni))
 			end
 		else 
 			if str and (str > 14 or str > self.calcsTab.mainOutput.Str) then

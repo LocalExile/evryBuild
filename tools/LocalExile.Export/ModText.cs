@@ -166,7 +166,9 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         int[] left = [.. Enumerable.Range(0, values.Length).Where(s => values[s] is null && mod.Stats[s].Min != 0)];
         if (changed is [var last] && left is [var only] && tokens[last].Low != 0)
         {
-            values[only] = Whole(mod.Stats[only].Min * numbers[last] / tokens[last].Low); free.Remove(last);
+            int value = Whole(mod.Stats[only].Min * numbers[last] / tokens[last].Low);
+            // The same as before: the number is of something else, or too close to tell.
+            if (value != mod.Stats[only].Min) { values[only] = value; free.Remove(last); }
         }
         for (int s = 0; s < values.Length; s++) values[s] ??= mod.Stats[s].Min;
         return ([.. values.Select(v => v!.Value)], free.Any(i => tokens[i].Low == tokens[i].High && Changed(i)));
