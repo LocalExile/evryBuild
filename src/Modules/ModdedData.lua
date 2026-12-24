@@ -559,7 +559,7 @@ function M:PatchTree(tree)
 			-- ascendancy other passives. One with no place in either is of a cluster jewel, or not used at all.
 			if not entry.at then
 				-- Cluster jewels need their proxies.
-				if node and node.group and not alone[id] and node.name ~= "Position Proxy" then
+				if node and node.group and not alone[id] and node.name ~= "Position Proxy" and not inClusterJewel(node) then
 					removeNode(tree, id)
 					linked[id] = nil
 				elseif node then
@@ -624,7 +624,9 @@ function M:PatchTree(tree)
 		for other in pairs(links) do
 			local to = tree.nodes[other]
 			-- Not to one that isn't shown, nor to one at the same place: there is no line to draw.
-			local shown = to and to.group and not inClusterJewel(to) and not (to.group == node.group and to.orbit == 0 and node.orbit == 0)
+			local together = to and to.group and to.group == node.group and to.orbit == 0 and node.orbit == 0
+			local shown = to and to.group and not inClusterJewel(to) and not together
+			if together and other ~= id then unlink(tree.nodes, id, other) end
 			if other ~= id and shown and not neighbours(node)[other] then
 				-- The passives that only cluster jewels have come without these lists.
 				node.out, to["in"] = node.out or { }, to["in"] or { }

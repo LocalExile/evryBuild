@@ -52,6 +52,8 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         return new Token(sign * Parse(m.Groups[2].Value), sign * Parse(m.Groups[3].Value));
     });
 
+    internal static IEnumerable<double> Numbers(string line) => Tokens(line).SelectMany(t => new[] { t.Low, t.High });
+
     static IEnumerable<double> Values(string line) => Number.Matches(line).Select(m => Parse(m.Value));
 
     /// <summary>The best modifiers for these lines. Each line is used at most once; a line no modifier fits is left out.</summary>

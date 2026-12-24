@@ -284,6 +284,24 @@ class ItemSendTests(ExportBase):
         # The planner can have other numbers than the server by now.
         self.assertTrue(self.send(item=item.replace('30','40'))['ok'])
 
+    def test_a_crafted_affix_the_server_changed_or_removed_is_told(self):
+        def stats(low,high): return {**{f'StatsKey{i}':0 if i==1 else None for i in range(1,9)},**{f'Stat{i}{end}':value if i==1 else 0 for i in range(1,9) for end,value in (('Min',low),('Max',high))}}
+        self.table('Stats',[{'Id':'base_maximum_life','IsLocal':False}])
+        self.table('Mods',[dict(Id='IncreasedLife1',HASH16=77,Name='Hale',Domain=1,GenerationType=1,Level=1,Families=[],SpawnWeight_TagsKeys=[],SpawnWeight_Values=[],
+            GenerationWeight_TagsKeys=[],GenerationWeight_Values=[],IsEssenceOnlyModifier=False,**stats(10,24))])
+        item='Rarity: MAGIC\nIron Ring\nCrafted: true\nPrefix: {range:0.5}IncreasedLife1\nImplicits: 0\n{prefix}+17 to maximum Life'
+        folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
+        def server(**data): (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{},**data}))
+        def life(low,high): return {'modifiers':{'IncreasedLife1':{'hash':77,'name':'Hale','domain':1,'type':1,'level':1,'group':'','stats':[['base_maximum_life',low,high]]}}}
+        def told(text): return [w for w in self.send(item=text)['warnings'] if 'IncreasedLife1' in w]
+        server(); self.assertEqual([],told(item))
+        server(changed=life(200,210)); self.assertIn("the server's values (205)",told(item)[0])
+        self.assertEqual([],told(item.replace('+17','+205')))
+        server(removed={'modifiers':['IncreasedLife1']}); self.assertIn("the server doesn't have",told(item)[0])
+        self.character('Gone'); preview=self.send(name='Gone',item=item)
+        self.assertTrue(self.send('item-send',name='Gone',item=item,previewKey=preview['previewKey'])['ok'])
+        self.assertEqual([],self.saved('Gone')['Inventories']['0'][-1]['Item']['Mods'])
+
     def test_a_choice_of_modifiers_is_taken_as_selected(self):
         def stats(low,high): return {**{f'StatsKey{i}':0 if i==1 else None for i in range(1,9)},**{f'Stat{i}{end}':value if i==1 else 0 for i in range(1,9) for end,value in (('Min',low),('Max',high))}}
         self.table('Stats',[{'Id':'base_maximum_life','IsLocal':False}])

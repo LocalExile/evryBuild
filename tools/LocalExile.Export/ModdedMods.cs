@@ -22,7 +22,7 @@ sealed class ModdedMods
     /// <summary>Values is every stat of the modifier in the order an item saves them, "-" before those without a range here.</summary>
     public sealed record Modifier(ushort Hash, string Name, int Domain, int GenerationType, int Level, IReadOnlyList<string> Values,
         IReadOnlyDictionary<string, (int Min, int Max)> Rolls, string Group, IReadOnlyList<(string, int)> Weights,
-        IReadOnlyList<(string, int)> Multipliers, IReadOnlySet<string> Tags);
+        IReadOnlyList<(string, int)> Multipliers, IReadOnlySet<string> Tags, bool Named);
 
     public sealed record BaseItem(string Name, IReadOnlySet<string> Tags, IReadOnlyList<string> Implicits, ItemCatalog.BaseDefences? Defences);
 
@@ -83,7 +83,7 @@ sealed class ModdedMods
         Read(folder, "modifiers.json", root =>
         {
             foreach (var mod in root.EnumerateObject()) modded._stats[mod.Name] = [.. mod.Value.EnumerateArray().Select(s => s.GetString() ?? "")];
-        }, () => modded.Unread = ["The names of the server's modifiers could not be read from mods/evrybuildsync/modifiers.json: an import can leave some out."]);
+        }, () => modded.Unread = ["The names of the server's modifiers could not be read from mods/evrybuildsync/modifiers.json: an import can leave some out, and Export and Send can lack values."]);
         Read(folder, "modded.json", root =>
         {
             int format = root.GetProperty("format").GetInt32();
@@ -98,7 +98,7 @@ sealed class ModdedMods
             modded.Each(changed, "uniques", (_, own) => modded.Uniques.Add(ReadUnique(own)));
             modded.Each(changed, "baseLevels", (id, own) => modded.BaseLevels[id] = own.GetProperty("level").GetInt32());
             if (root.TryGetProperty("removed", out var removed)) modded.ReadRemoved(removed);
-        }, () => modded.Unread = [.. modded.Unread, "The server's changes could not be read from mods/evrybuildsync/modded.json, so the game's own numbers are used."]);
+        }, () => modded.Unread = [.. modded.Unread, "Changes of the server could not be read from mods/evrybuildsync/modded.json: the game's own numbers are used for them."]);
         return modded;
     }
 
@@ -138,7 +138,7 @@ sealed class ModdedMods
         return new(own.GetProperty("hash").GetUInt16(), Text(own, "name"), own.GetProperty("domain").GetInt32(), own.GetProperty("type").GetInt32(),
             own.GetProperty("level").GetInt32(), values ?? rolls.Select(r => r.Id).ToArray(),
             rolls.GroupBy(r => r.Id).ToDictionary(r => r.Key, r => (r.First().Min, r.First().Max)), Text(own, "group"),
-            Weights(own, "weights"), Weights(own, "multipliers"), Texts(own, "tags").ToHashSet());
+            Weights(own, "weights"), Weights(own, "multipliers"), Texts(own, "tags").ToHashSet(), values is not null);
     }
 
     static Unique ReadUnique(JsonElement own)
@@ -198,7 +198,7 @@ sealed class ModdedMods
         {
             Hash = own.Hash, Name = own.Name, Level = own.Level, GenerationType = own.GenerationType, Domain = own.Domain, ModType = own.Group,
             SpawnWeights = own.Weights, GenerationWeights = own.Multipliers, Tags = own.Tags,
-            Stats = [.. own.Values.Select(value =>
+            Stats = [.. Names(mod, own).Select(value =>
             {
                 string stat = value.TrimStart('-');
                 if (own.Rolls.TryGetValue(value, out var roll)) return new ModCatalog.ModStat(value, roll.Min, roll.Max, localStats.Contains(value));
@@ -206,6 +206,10 @@ sealed class ModdedMods
             })],
         };
     }
+
+    // An item has a value for every stat of a modifier. Without the names of the server's, those of the game's have them all.
+    static IReadOnlyList<string> Names(ModCatalog.Mod mod, Modifier own) =>
+        own.Named || own.Values.Any(value => mod.Stats.All(s => s.Id != value)) ? own.Values : [.. mod.Stats.Select(s => s.Id)];
 
     /// <summary>The server's base item instead of the game's.</summary>
     public ItemCatalog.BaseType Apply(ItemCatalog.BaseType type, ModCatalog mods)

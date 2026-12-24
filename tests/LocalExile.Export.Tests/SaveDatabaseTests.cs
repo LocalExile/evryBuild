@@ -791,7 +791,15 @@ public sealed class SaveDatabaseTests : IDisposable
             Exec(db, "INSERT INTO item_mods VALUES($i, 0, 'NoPobTextExplicit', 5, '[1]')", ("$i", ring));
             Exec(db, "INSERT INTO item_mods VALUES($i, 1, 'Strength1', 5, '[15]')", ("$i", ring));
             Exec(db, "INSERT INTO item_mods VALUES($i, 2, 'GrantedPassive', 6, '[-22619]')", ("$i", ring)); // unchecked((short)42917)
+            Exec(db, "INSERT INTO item_mods VALUES($i, 3, 'ServersOwn', 5, '[100]')", ("$i", ring));
         });
+        // A bench modifier that a server's mods added.
+        string sync = Path.Combine(_data, "mods", "evrybuildsync");
+        Directory.CreateDirectory(sync);
+        File.WriteAllText(Path.Combine(sync, "modifiers.json"), """{"ServersOwn":["additional_strength"]}""");
+        File.WriteAllText(Path.Combine(sync, "modded.json"), """
+            {"format":1,"changed":{"modifiers":{"ServersOwn":{"hash":900,"name":"Own","domain":9,"type":2,"level":1,"group":"","stats":[["additional_strength",90,110]],"tags":["attribute"]}}}}
+            """);
 
         var reply = RunRequest(new { operation = "import", database = charsPath, account = "alice", name = "EdgeChar" }, out int code);
         Assert.True(code == 0, reply.GetRawText());
@@ -799,9 +807,13 @@ public sealed class SaveDatabaseTests : IDisposable
         var prop = Assert.Single(ringJson.GetProperty("properties").EnumerateArray());
         Assert.Equal("Quality (Defense Modifiers)", prop.GetProperty("name").GetString());
         // The second explicit mod must stay unfractured even though the fractured first explicit had no PoB text, and scales +20% (15 -> 18) from the catalyst.
-        var explicitMod = Assert.Single(ringJson.GetProperty("explicitMods").EnumerateArray());
-        Assert.Equal(JsonValueKind.String, explicitMod.ValueKind);
-        Assert.Equal("+18 to Strength", explicitMod.GetString());
+        var explicitMods = ringJson.GetProperty("explicitMods").EnumerateArray().ToArray();
+        Assert.Equal(2, explicitMods.Length);
+        Assert.Equal(JsonValueKind.String, explicitMods[0].ValueKind);
+        Assert.Equal("+18 to Strength", explicitMods[0].GetString());
+        // So does one that a server's mods added, and it stays a bench modifier.
+        Assert.Contains("additional_strength=120", explicitMods[1].GetProperty("description").GetString());
+        Assert.True(explicitMods[1].GetProperty("flags").GetProperty("crafted").GetBoolean());
         Assert.Equal(["Allocates Whirling Barrier"], ringJson.GetProperty("enchantMods").EnumerateArray().Select(e => e.GetString()));
 
         string Allocated(string value, string passives)

@@ -533,6 +533,9 @@ def unusual(level, duration, corpse, radius):
         'ExsanguinateAltX': {':requires': 1, 'spell_minimum_base_physical_damage': 1000, 'spell_maximum_base_physical_damage': 2000},
         'ExplosiveTrap': {':requires': 1, 'active_skill_base_tertiary_area_of_effect_radius': radius}}.items()}
 
+# Two linked passives of the game, and one of a league that evryBuild takes out of the tree.
+PAIR, WILDWOOD = (60472, 23027), 699
+
 # Values a mod can give that the game never has. 36931 is a socket within a large cluster jewel, 26725 the one it is in.
 UNUSUAL = {'format': 1, 'changed': {'skills': unusual(0, 0, 0, 0),
     'passives': {'nested': {'skill': 36931, 'name': 'Small Jewel Socket', 'socket': True, 'stats': [], 'icon': '', 'links': [26725], 'at': [-6915.5, 2421.9, 2, 3]},
@@ -543,6 +546,13 @@ UNUSUAL = {'format': 1, 'changed': {'skills': unusual(0, 0, 0, 0),
         'was_mastery2': {'skill': 10141, 'name': 'Life Now', 'stats': [['base_maximum_life', 50]], 'icon': '', 'links': [], 'at': [-13000, 13000, 0, 0]},
         'beside_socket': {'skill': 62020, 'name': 'Far Away', 'stats': [], 'icon': '', 'links': [65536], 'at': [11000, 11000, 0, 0]},
         'cluster_notable': {'skill': 45128, 'name': 'Fanned', 'notable': True, 'stats': [['base_maximum_life', 70]], 'icon': '', 'links': [], 'at': [-13000, -13000, 0, 0]},
+        'new_mastery': {'skill': 62022, 'name': 'Life Focus', 'mastery': 'Life', 'stats': [], 'icon': '', 'links': [], 'at': [-9900, 9900, 0, 0]},
+        # A notable that is none any more, two linked passives moved together, and a link to a passive that isn't loaded.
+        'was_notable': {'skill': 52789, 'name': 'Circle of Life', 'stats': [], 'icon': '', 'links': [], 'at': [12500, 12500, 0, 0]},
+        **{f'moved{n}': {'skill': PAIR[n], 'name': 'Moved', 'stats': [], 'icon': '', 'links': [PAIR[1 - n]], 'at': [-9500, -9500, 0, 0]} for n in (0, 1)},
+        'to_wildwood': {'skill': 62021, 'name': 'Wild', 'stats': [], 'icon': '', 'links': [WILDWOOD], 'at': [-9700, 9700, 0, 0]},
+        # Sockets of a cluster jewel, without their place.
+        'nested2': {'skill': 10532, 'name': 'Medium Jewel Socket', 'socket': True, 'stats': [], 'icon': ''},
         # More than a build can be saved with.
         'large_id': {'skill': 65536, 'name': 'Large', 'stats': [], 'icon': '', 'links': [], 'at': [9600, 9600, 0, 0]},
         'by_nested': {'skill': 62005, 'name': 'Beside', 'stats': [], 'icon': '', 'links': [36931], 'at': [9000, 9000, 0, 0]},
@@ -599,10 +609,39 @@ result.requirements = { pcall(function() for _, str in ipairs({ 0, 100 }) do bui
 newBuild(); spec = build.spec
 local socket = spec.nodes[2491]
 spec:AllocNode(socket)
-local jewel = new("Item"):Item("Rarity: RARE\nCluster\nLarge Cluster Jewel\nCluster Jewel Skill: affliction_fire_damage\nCluster Jewel Node Count: 8\nImplicits: 2\nAdds 8 Passive Skills\nAdded Small Passive Skills grant: 12% increased Fire Damage\n1 Added Passive Skill is Fan the Flames\n")
+local jewel = new("Item"):Item("Rarity: RARE\nCluster\nLarge Cluster Jewel\nCluster Jewel Skill: affliction_fire_damage\nCluster Jewel Node Count: 8\nImplicits: 3\nAdds 8 Passive Skills\n2 Added Passive Skills are Jewel Sockets\nAdded Small Passive Skills grant: 12% increased Fire Damage\n1 Added Passive Skill is Fan the Flames\n")
 build.itemsTab:AddItem(jewel, true); spec.jewels[2491] = jewel.id; spec:BuildClusterJewelGraphs()
 result.jewel = { }
 for id, node in pairs(spec.nodes) do if id >= 65536 and node.type == "Notable" then result.jewel = { node.dn, node.sd[1] } end end
+-- What a timeless jewel says of a notable: more than one addition.
+spec = build.spec
+local plain, vain = spec.nodes[52789], new("Item"):Item("Rarity: UNIQUE\nGlorious Vanity\nTimeless Jewel\nRadius: Large\nImplicits: 0\nBathed in the blood of 2000 sacrificed in the name of Xibaqua\nPassives in radius are Conquered by the Vaal\nHistoric\n")
+local readLUT = data.readLUT
+data.readLUT = function() return { 3, 4, 5, 10, 11, 12 } end
+plain.conqueredBy = nil
+result.vain = { plain and plain.type }
+build.itemsTab:AddItem(vain, true)
+-- The socket isn't connected, so building the paths takes it back.
+local function conquer()
+	spec.nodes[9586].alloc = true; spec.allocNodes[9586] = spec.nodes[9586]; spec.jewels[9586] = vain.id
+	spec:BuildAllDependsAndPaths()
+end
+result.vain[2] = pcall(conquer)
+result.vain[3] = plain.conqueredBy ~= nil
+-- Or another notable, which it doesn't become. An ordinary one's replacement it does.
+for _, form in ipairs({ "vaal_notable_", "vaal_small_" }) do
+	for index, node in ipairs(spec.tree.legion.nodes) do
+		if node.id:find(form, 1, true) then
+			data.readLUT = function() return { index - 1 + data.timelessJewelAdditions, 5 } end
+			conquer()
+			table.insert(result.vain, plain.dn == node.dn)
+			break
+		end
+	end
+end
+spec.jewels[9586] = nil
+data.readLUT = readLUT
+result.popup = { spec.nodes[62022].type, pcall(function() build.treeTab:ModifyNodePopup(spec.nodes[62022]) end) }
 local twice = data.skills.ExsanguinateAltX
 result.twice = { }
 for i, level in ipairs({ 1, 20 }) do
@@ -740,6 +779,10 @@ class Modded(unittest.TestCase):
         self.assertTrue(self.unusual['tooltip'])
         self.assertEqual([True], self.unusual['requirements'])
         self.assertEqual(True, self.unusual['timeless'][0], self.unusual['timeless'])
+
+    def test_a_timeless_jewel_on_a_notable_that_is_none_any_more(self):
+        self.assertEqual(['Normal', True, True, False, True], self.unusual['vain'])
+        self.assertEqual(['Mastery', True], self.unusual['popup'])
 
     def test_a_cluster_jewel_makes_a_notable_that_is_also_on_the_tree(self):
         self.assertEqual(['Fan the Flames', '+70 to maximum Life'], self.unusual['jewel'])

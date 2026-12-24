@@ -289,7 +289,8 @@ Unresolvable modifier descriptions are reported separately as encoding omissions
 
 Modifier lines are matched to the client's own `Mods` table by their wording, using PoB's text for each modifier.
 Weapons and armour prefer local stats, and rare and magic items prefer prefixes and suffixes.
-A catalyst or magnitude modifier can lift a value past its native roll: the value is kept, with a warning.
+A catalyst or magnitude modifier can lift a value past its native roll: the value is kept, with a
+warning unless a server's mods let it roll that high.
 A unique uses the server's catalogue when the database has one, keeping PoB's roll where the stats match and the top
 of the roll otherwise. A Foulborn unique is treated as its ordinary unique, with its mutated lines matched separately.
 A line that matches nothing is skipped and reported, and a jewel with a `Cluster Jewel Skill` line is refused.

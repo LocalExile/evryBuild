@@ -237,6 +237,7 @@ static class PathOfBuildingItems
         var item = ItemCatalog.Create(type, defenceBaseRoll: Item.MaximumDefenceBaseRoll) with { Rarity = rarity, Mods = [] };
         var rawMods = new List<ParsedMod>();
         var directMods = new List<(ItemMod Mod, bool Fractured)>();
+        var changedAffixes = new List<(string Id, IReadOnlyList<int> Values)>(); bool removedAffix = false;
         int implicitLines = 0, selectedVariant = definition.Variant ?? 1;
         bool hasImplicitMarker = false;
         var variantGroups = new Dictionary<int, int>();
@@ -309,6 +310,12 @@ static class PathOfBuildingItems
                     throw new PathOfBuildingUnsupportedException($"unsupported affix flags in '{raw}'");
                 if (text == "None") continue;
                 var mod = catalog.Mods.ById(text) ?? throw new PathOfBuildingUnsupportedException($"modifier '{text}' is absent from this client");
+                if (catalog.Modded?.Removed.Contains(mod.Id) == true)
+                {
+                    warnings.Add($"Skipped modifier on {type.Name}: the server doesn't have '{text}'.");
+                    removedAffix = true;
+                    continue;
+                }
                 if (mod.GenerationType != (field == "Prefix" ? 1 : 2)) throw new ArgumentException($"{text} is not a {field.ToLowerInvariant()}");
                 if (mod.Domain != type.ModDomain && mod.Domain != 9)
                     throw new ArgumentException($"{text} is not an item modifier for {type.Name}");
@@ -317,6 +324,7 @@ static class PathOfBuildingItems
                 double range = ranges.Length == 0 ? 0.5 : ranges[0];
                 directMods.Add((new(ModSection.Explicit, mod.Hash,
                     [.. mod.Stats.Select(s => checked((int)Math.Floor(s.Min + (s.Max - (double)s.Min) * range + 0.5)))]), flags.Contains("fractured")));
+                if (catalog.Modded?.Modifiers.ContainsKey(mod.Id) == true) changedAffixes.Add((mod.Id, directMods[^1].Mod.Values));
                 continue;
             }
             // Radius and Limited to restate a jewel's modifiers, which the client reads for itself.
@@ -362,6 +370,11 @@ static class PathOfBuildingItems
             rawMods.Add(new(line, section, tags.Contains("fractured"), tags.Contains("crafted"),
                 tags.Contains("prefix") || tags.Contains("suffix"), lineRange, HasInlineRange: rangeValues.Length > 0, Chosen: chosen));
         }
+        // The text is of when the item was crafted, which can be before the server's mods changed.
+        var shown = rawMods.Where(m => m.Derived).SelectMany(m => ModText.Numbers(m.Text)).Select(Math.Abs).ToHashSet();
+        foreach (var (id, values) in changedAffixes)
+            if (values.Any(v => Math.Abs((long)v) > 1 && !shown.Contains(Math.Abs((double)v))))
+                warnings.Add($"{type.Name}: '{id}' has the server's values ({string.Join(", ", values)}), which the item's text doesn't show.");
         if (implicitLines > 0) throw new ArgumentException("the Implicits count exceeds the modifier lines");
         var mods = new List<(ItemMod Mod, bool Fractured)>(directMods);
         // With a server's mods, evryBuild can have other numbers than the data folder: the mods changed since, or it is another server's.
@@ -394,7 +407,7 @@ static class PathOfBuildingItems
             }
             var line = rawMod with { Text = Ranges.Replace(rawMod.Text, m => Math.Floor(double.Parse(m.Groups[1].Value, Invariant)
                 + (double.Parse(m.Groups[2].Value, Invariant) - double.Parse(m.Groups[1].Value, Invariant)) * roll + 0.5).ToString(Invariant)) };
-            if (line.Derived && directMods.Count > 0) continue; // These lines are generated from the exact Prefix/Suffix ids.
+            if (line.Derived && (directMods.Count > 0 || removedAffix)) continue; // These lines are generated from the exact Prefix/Suffix ids.
             try { translated.Add((line, ResolveMod(line, type, item, catalog, warnings))); }
             catch (PathOfBuildingUnsupportedException e) { unresolved.Add((line, e.Message)); }
         }

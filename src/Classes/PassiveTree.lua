@@ -643,7 +643,7 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 			end
 			local other = nodeMap[otherId]
 			t_insert(node.linkedId, otherId)
-			if node.type ~= "ClassStart" and other.type ~= "ClassStart"
+			if other and node.type ~= "ClassStart" and other.type ~= "ClassStart"
 				and node.type ~= "Mastery" and other.type ~= "Mastery"
 				and node.ascendancyName == other.ascendancyName
 				and not node.isProxy and not other.isProxy

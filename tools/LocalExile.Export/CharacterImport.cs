@@ -64,7 +64,9 @@ static class CharacterImport
         var text = ModText.Embedded;
         var modded = ModdedMods.Load(data);
         warnings.AddRange(modded.Unread);
-        var context = new ItemContext(catalog, types, words, UniqueArt(data, wordRows), tree, text, modded,
+        // What kind of modifier it is on the server, for those it added too.
+        var serverMods = modded.Modifiers.Count > 0 ? new ModCatalog(data, modded: modded) : catalog.Mods;
+        var context = new ItemContext(catalog, serverMods, types, words, UniqueArt(data, wordRows), tree, text, modded,
             LoadClusterThemes(data), LoadAlternateQualities(data), warnings);
 
         var equipment = new List<JsonObject>();
@@ -161,7 +163,7 @@ static class CharacterImport
         return new(json, className, equipment, jewels, hashes.Count);
     }
 
-    sealed class ItemContext(ItemCatalog catalog, Dictionary<uint, ItemCatalog.BaseType> types, Dictionary<uint, string> words,
+    sealed class ItemContext(ItemCatalog catalog, ModCatalog serverMods, Dictionary<uint, ItemCatalog.BaseType> types, Dictionary<uint, string> words,
         Dictionary<ushort, string> uniqueArt, PassiveTree tree, ModText text, ModdedMods modded, IReadOnlyList<string> clusterThemes,
         IReadOnlyList<CatalystRule> alternateQualities, List<string> warnings)
     {
@@ -240,11 +242,12 @@ static class CharacterImport
                 bool isFractured = saved.Section == ModSection.Explicit && fractured > 0;
                 if (isFractured) fractured--;
                 var mod = catalog.Mods.ById(saved.Id);
+                var own = serverMods.ById(saved.Id) ?? mod;
                 IReadOnlyList<int> values = saved.Values;
-                if (mod is not null && catalyst is not null && mod.GrantedEffects == 0 && catalyst.Matches(saved.Section, mod))
+                if (own is not null && catalyst is not null && own.GrantedEffects == 0 && catalyst.Matches(saved.Section, own))
                     values = [.. saved.Values.Select(v => (int)Math.Clamp(decimal.Truncate((decimal)v * (100 + item.Quality) / 100), int.MinValue, int.MaxValue))];
                 var lines = mod is null ? null : ClusterEnchants(mod, saved.Values, json) ?? Allocates(mod, saved.Values);
-                if (lines is null && modded.Line(saved.Id, values) is { } own) lines = [own];
+                if (lines is null && modded.Line(saved.Id, values) is { } worded) lines = [worded];
                 if (mod is not null) lines ??= text.Render(mod, values);
                 if (lines is null) { missing.Add(saved.Id); continue; }
                 foreach (string line in lines)
@@ -256,7 +259,7 @@ static class CharacterImport
                         case ModSection.Scourge: scourge.Add(line); break;
                         default:
                             var flags = new JsonObject();
-                            if (mod?.Domain == 9) flags["crafted"] = true;
+                            if (own?.Domain == 9) flags["crafted"] = true;
                             else if (isFractured) flags["fractured"] = true;
                             if (saved.Id.StartsWith("Mutated", StringComparison.Ordinal)) flags["mutated"] = true;
                             explicits.Add(flags.Count == 0 ? line : new JsonObject { ["description"] = line, ["flags"] = flags });

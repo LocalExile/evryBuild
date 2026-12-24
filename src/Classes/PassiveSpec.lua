@@ -1408,10 +1408,12 @@ function PassiveSpecClass:BuildAllDependsAndPaths()
 						jewelDataTbl = data.readLUT(conqueredBy.id, node.id, jewelType)
 					end
 					--print("Need to Update: " .. node.id .. " [" .. node.dn .. "]")
-					if not next(jewelDataTbl) then
+					local legionNode = jewelDataTbl[1] and legionNodes[jewelDataTbl[1] + 1 - data.timelessJewelAdditions]
+					-- A server's mods can make a notable an ordinary passive: the data still has what a notable becomes.
+					if not legionNode or not legionNode.id:find("_small_") then
 						ConPrintf("Missing LUT: " .. data.timelessJewelTypes[jewelType])
 					else
-						self:ReplaceNode(node, legionNodes[jewelDataTbl[1] + 1 - data.timelessJewelAdditions])
+						self:ReplaceNode(node, legionNode)
 						for i, repStat in ipairs(node.sd) do
 							local statKey = legionNodes[jewelDataTbl[1] + 1 - data.timelessJewelAdditions].sortedStats[i]
 							local statMod = legionNodes[jewelDataTbl[1] + 1 - data.timelessJewelAdditions].stats[statKey]
