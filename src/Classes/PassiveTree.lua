@@ -626,10 +626,6 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 			form.keystoneMod = nil
 			self:ProcessStats(form)
 			self.clusterNodeMap[form.dn] = form
-			-- What a keystone does is looked up by its name.
-			if form.type == "Keystone" and not self.keystoneMap[form.dn] then
-				self.keystoneMap[form.dn], self.keystoneMap[form.dn:lower()] = form, form
-			end
 		end
 	end
 
@@ -640,6 +636,13 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 		if map and not map[name:lower()] and map[node.dn:lower()] == node then
 			map[name:lower()] = node
 			if node.type == "Keystone" then map[name] = node end
+		end
+	end
+	-- What a keystone does is looked up by its name. One that isn't a keystone on the tree still is one in a cluster jewel.
+	for _, node in pairs(self.nodes) do
+		local name = node.clusterForm and node.clusterForm.type == "Keystone" and node.clusterForm.name
+		if name and not self.keystoneMap[name] then
+			self.keystoneMap[name], self.keystoneMap[name:lower()] = self.clusterNodeMap[name], self.clusterNodeMap[name]
 		end
 	end
 

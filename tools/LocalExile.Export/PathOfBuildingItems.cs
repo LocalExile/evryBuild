@@ -607,21 +607,14 @@ static class PathOfBuildingItems
     static bool Shows(List<ModText.Line> lines, string id, IReadOnlyList<int> values, ItemMod[] affixes, ItemCatalog catalog)
     {
         if (catalog.Mods.ById(id) is { } own && catalog.GameMods.ById(id) is { } game && catalog.Modded?.Keeps(game) == true && own.Stats.Count == game.Stats.Count
-            && ModText.Embedded.Read(game, ModSection.Explicit, lines) is { } first)
-        {
-            // Another stat can have the same wording, in a line of its own.
-            var rest = lines.ToList();
-            for (var text = first; text is not null; text = ModText.Embedded.Read(game, ModSection.Explicit, rest))
-            {
-                if (Fits(text, rest)) return true;
-                if (text.Lines.Count == 0) break;
-                rest.RemoveAt(text.Lines[0]);
-            }
-            return false;
-        }
+            && ModText.Embedded.Read(game, ModSection.Explicit, lines) is not null) return Reads(lines);
         // The game's text doesn't have it: all there is to go by is the numbers.
         var shown = lines.SelectMany(l => ModText.Numbers(l.Text)).Select(Math.Abs).ToHashSet();
         return values.All(v => Math.Abs((long)v) <= 1 || shown.Contains(Math.Abs((double)v)));
+
+        // Another stat can have the same wording, in a line of its own.
+        bool Reads(List<ModText.Line> of) => ModText.Embedded.Read(game!, ModSection.Explicit, of) is { } text
+            && (Fits(text, of) || text.Lines.Any(i => Reads([.. of.Where((_, other) => other != i)])));
 
         bool Fits(ModText.Reading text, List<ModText.Line> of)
         {

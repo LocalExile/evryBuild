@@ -719,7 +719,8 @@ EDGES = {'format': 1, 'changed': {
     'skills': {'TestUnmarked': skill(50), 'TestMixed': skill(1000), 'TestStill': skill(20)},
     'passives': {'start': {'skill': 54447, 'name': 'WITCH', 'stats': [], 'icon': '', 'links': [WILDWOOD, 57264]}, # without a place, as one that was taken out
         'cluster_notable': {'skill': 45128, 'name': 'Fanned', 'stats': [['base_maximum_life', 70]], 'icon': '', 'links': [], 'at': [-13000, -13000, 0, 0]},
-        'cluster_keystone': {'skill': 12953, 'name': 'Disciple', 'stats': [['base_maximum_life', 60]], 'icon': '', 'links': [], 'at': [-13000, 13000, 0, 0]}},
+        'cluster_keystone': {'skill': 12953, 'name': 'Disciple', 'stats': [['base_maximum_life', 60]], 'icon': '', 'links': [], 'at': [-13000, 13000, 0, 0]},
+        'still_keystone': {'skill': 3354, 'name': 'Messenger', 'keystone': True, 'stats': [['base_maximum_life', 60]], 'icon': '', 'links': [], 'at': [-14000, 13000, 0, 0]}},
     'uniques': {f'Twin{n}': {'name': 'Twin Band', 'base': base, 'implicits': [], 'mods': [stat_mod('base_maximum_life', n, n)]} for n, base in ((1, 'Iron Ring'), (2, 'Iron Ring'), (3, 'Coral Ring'))},
     'uniqueLevels': {'Twin': {'name': 'Twin Band', 'base': 'Iron Ring', 'level': 44}}}, 'removed': {}, 'grants': {}}
 EDGES_SCRIPT = r"""
@@ -740,6 +741,16 @@ result.form = { form.name, form.isNotable == true, node.name, node.isNotable == 
 local kitava = tree.clusterNodeMap["Disciple of Kitava"]
 local before, after = build.calcsTab:GetMiscCalculator()
 result.keystone = { kitava.type, before({ addNodes = { [kitava] = true } }).Life - after.Life }
+-- One that stays a keystone: on the tree and from a cluster jewel it still counts once.
+local least, most = math.huge, 0
+for i = 1, 20 do
+	local form = tree.clusterNodeMap["Lone Messenger"]
+	local jewel = { type = "Keystone", id = 70000 + i, dn = form.dn, sd = form.sd, icon = "", expansionSkill = true }
+	tree:ProcessNode(jewel)
+	local life = before({ addNodes = { [tree.nodes[3354]] = true, [jewel] = true } }).Life - after.Life
+	least, most = math.min(least, life), math.max(most, life)
+end
+result.once = { least, most }
 for _, raw in ipairs(data.uniques.modded) do if raw:find("Twin Band", 1, true) then table.insert(result.levels, { raw:match("%+(%d+) to maximum Life"), raw:match("LevelReq: (%d+)") or "" }) end end
 table.sort(result.levels, function(a, b) return a[1] < b[1] end)
 local fake = { skills = {
@@ -906,6 +917,7 @@ class Modded(unittest.TestCase):
         self.assertEqual(['Fan the Flames', True, 'Fanned', False, '+70 to maximum Life', True, True, True, True], self.edges['form'])
         self.assertEqual('Keystone', self.edges['keystone'][0])
         self.assertGreaterEqual(self.edges['keystone'][1], 60)
+        self.assertEqual([self.edges['keystone'][1]] * 2, self.edges['once'])
 
     def test_every_unique_of_the_name_and_base_gets_the_level(self):
         self.assertEqual([['1', '44'], ['2', '44'], ['3', '']], self.edges['levels'])

@@ -60,6 +60,8 @@ public sealed class ModTextTests : IDisposable
             Row(20, "Burst20", 3, 1, (6, 100, 100)),
             Row(21, "Burst10", 3, 1, (6, 100, 100)),
             Row(22, "Burst1", 3, 1, (6, 100, 100)),
+            Row(23, "Presence", 3, 1, (6, 100, 100), (5, 1, 1)),
+            Row(24, "Might", 3, 1, (6, 100, 100), (5, 10000, 10000)),
         }));
         mods = new ModCatalog(folder);
     }
@@ -87,6 +89,8 @@ public sealed class ModTextTests : IDisposable
         ["OldLeech"] = ["2% of Old Damage Leeched"],
         ["Burst20"] = ["Cast Level 20 Burst on Hit"],
         ["Burst10"] = ["Enemies Explode, dealing 10% of their Life"],
+        ["Presence"] = ["Intimidate Enemies for 4 seconds on Hit"],
+        ["Might"] = ["Gain Might for 10 seconds on Hit"],
         ["Burst1"] = ["Trigger a Burst, with a 1 second Cooldown"],
         ["Named"] = ["With 40 Intelligence, 5 Spectres follow"],
         ["FixedLife"] = ["+1000 to total Life"],
@@ -137,6 +141,9 @@ public sealed class ModTextTests : IDisposable
 
     [Theory]
     [InlineData("SoulEater", 112, "[\"life\",30000]", "Gain Soul Eater for 20 seconds", new[] { 20000 }, false)]
+    [InlineData("Might", 124, "[\"burst_on_hit_%\",100],[\"life\",20000]", "Gain Might for 20 seconds on Hit", new[] { 100, 20000 }, false)]
+    // Next to a chance the text doesn't show, a changed number isn't of the flag that is left.
+    [InlineData("Presence", 123, "[\"burst_on_hit_%\",100],[\"life\",1]", "Intimidate Enemies for 8 seconds on Hit", new[] { 100, 1 }, false)]
     [InlineData("SoulEater", 112, "[\"life\",30000]", "Gain Soul Eater for 30 seconds", new[] { 30000 }, false)]
     [InlineData("Twins", 116, "[\"recovery\",-13],[\"life\",-13]", "Nearby Enemies have -9% to Resistance", new[] { -9, -9 }, false)]
     [InlineData("Twins", 116, "[\"recovery\",-13],[\"life\",-13]", "Nearby Enemies have -13% to Resistance", new[] { -13, -13 }, false)]

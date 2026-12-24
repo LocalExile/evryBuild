@@ -148,7 +148,7 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         // Null: more than an item can save.
         static int? Whole(double value) => Math.Round(value, MidpointRounding.AwayFromZero) is >= int.MinValue and <= int.MaxValue and var whole ? (int)whole : null;
         // Texts have one decimal or more in larger units, and both the range and the roll in it are rounded.
-        static double Within(double scale) => Math.Abs(scale) > 1 + 1e-6 ? Math.Abs(scale) * 0.1001 : 0;
+        static double Within(double scale) => Math.Abs(scale) > 1 + 1e-6 ? Math.Abs(scale) * 0.0999 : 0;
         // A displayed range equal to the stat's, or its negative ("reduced" shows a negative stat as a positive number).
         for (int s = 0; s < values.Length; s++)
         {
@@ -193,8 +193,12 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         bool Changed(int token) => Math.Abs(numbers[token] - tokens[token].Low) > 1e-6;
         int[] changed = [.. free.Where(i => tokens[i].Low == tokens[i].High && Changed(i))];
         // A chance of 100% that the text doesn't show is none of its numbers: "Cast Level 20 Fire Burst on Hit".
-        int[] left = [.. Enumerable.Range(0, values.Length).Where(s => values[s] is null && mod.Stats[s] is { Min: not 0 } stat && !(stat.Min == 100 && stat.Id.Contains('%')))];
-        if (changed is [var last] && left is [var only] && tokens[last].Low != 0)
+        bool Hidden(int s) => values[s] is null && mod.Stats[s].Min == 100 && mod.Stats[s].Id.Contains('%');
+        bool InUnits(int s, int token) => Units.Any(unit => Math.Abs(Math.Abs(mod.Stats[s].Min / tokens[token].Low) - unit) < 1e-6);
+        int[] left = [.. Enumerable.Range(0, values.Length).Where(s => values[s] is null && mod.Stats[s].Min != 0 && !Hidden(s))];
+        // Next to such a chance the number can also be of nothing here.
+        bool alone = !Enumerable.Range(0, values.Length).Any(Hidden);
+        if (changed is [var last] && left is [var only] && tokens[last].Low != 0 && (alone || InUnits(only, last)))
         {
             // The same as before: the number is of something else, or too close to tell.
             if (Whole(mod.Stats[only].Min * numbers[last] / tokens[last].Low) is { } value && value != mod.Stats[only].Min)
@@ -202,7 +206,7 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         }
         // Or still the game's number, in other units: 1.6% for a leech of 160.
         else if (left is [var same] && free.Where(i => tokens[i].Low == tokens[i].High).ToArray() is [var number] && !Changed(number) && tokens[number].Low != 0
-            && Units.Any(unit => Math.Abs(Math.Abs(mod.Stats[same].Min / tokens[number].Low) - unit) < 1e-6)) { values[same] = mod.Stats[same].Min; free.Remove(number); }
+            && InUnits(same, number)) { values[same] = mod.Stats[same].Min; free.Remove(number); }
         int[] untold = [.. Enumerable.Range(0, values.Length).Where(s => values[s] is null)];
         foreach (int s in untold) values[s] = mod.Stats[s].Min;
         return ([.. values.Select(v => v!.Value)], [.. free.Where(i => tokens[i].Low == tokens[i].High && Changed(i)).Select(i => (numbers[i], tokens[i].Low))], untold,

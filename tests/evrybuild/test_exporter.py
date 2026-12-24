@@ -334,6 +334,19 @@ class ItemSendTests(ExportBase):
         self.assertFalse(told('IncreasedLife1',1,'base_maximum_life',17,17,'Prefix: {range:0.5}IncreasedLife1','{prefix}+30 to maximum Life\n{prefix}+17 to maximum Life'))
         # 3343 for each minute is 55.7 for each second, but both the range and the roll are rounded.
         self.assertFalse(told('LifeRegeneration1',2,'base_life_regeneration_rate_per_minute',3343,3343,'Suffix: {range:0.5}LifeRegeneration1','{suffix}Regenerate 55.8 Life per second'))
+        self.assertTrue(told('LifeRegeneration1',2,'base_life_regeneration_rate_per_minute',126,126,'Suffix: {range:0.5}LifeRegeneration1','{suffix}Regenerate 2 Life per second'))
+
+    def test_an_affix_of_two_lines_is_found_when_the_second_is_there_twice(self):
+        id='LocalIncreasedPhysicalDamagePercentAndAccuracyRating1'
+        self.table('Stats',[{'Id':id,'IsLocal':False} for id in ('local_physical_damage_+%','local_accuracy_rating')])
+        row=dict(Id=id,HASH16=77,Name='',Domain=1,GenerationType=1,Level=1,Families=[],SpawnWeight_TagsKeys=[],SpawnWeight_Values=[],GenerationWeight_TagsKeys=[],GenerationWeight_Values=[],IsEssenceOnlyModifier=False)
+        for i in range(1,9): row|={f'StatsKey{i}':i-1 if i<3 else None,f'Stat{i}Min':{1:15,2:16}.get(i,0),f'Stat{i}Max':{1:19,2:20}.get(i,0)}
+        self.table('Mods',[row])
+        folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
+        (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{'modifiers':{id:{'hash':77,'name':'','domain':1,'type':1,'level':1,'group':'','stats':[['local_physical_damage_+%',17,17],['local_accuracy_rating',90,90]]}}}}))
+        for accuracy,warns in ((90,False),(80,True)):
+            reply=self.send(item='Rarity: MAGIC\nIron Ring\nCrafted: true\nPrefix: {range:0.5}'+id+'\nImplicits: 0\n{prefix}17% increased Physical Damage\n{suffix}+30 to Accuracy Rating\n{prefix}'+f'+{accuracy} to Accuracy Rating')
+            self.assertTrue(reply['ok'],reply); self.assertEqual(warns,any("the server's values" in w for w in reply['warnings']),reply['warnings'])
 
     def test_a_number_no_item_can_save_is_skipped(self):
         reply=self.send(item='Rarity: MAGIC\nIron Ring\nImplicits: 0\n+99999999999 to maximum Life'); self.assertTrue(reply['ok'],reply)
