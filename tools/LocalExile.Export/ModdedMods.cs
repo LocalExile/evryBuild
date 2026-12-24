@@ -35,7 +35,7 @@ sealed class ModdedMods
 
     /// <summary>A changed unique with the modifiers every one of them has, and the highest value of each of their stats.</summary>
     public sealed record Unique(string Name, string Base, string[] Implicits, string[] Mods, bool Corrupted, IReadOnlyDictionary<(string Mod, string Stat), int> Tops,
-        IReadOnlyList<Variant> Variants);
+        IReadOnlyList<Variant> Variants, bool Choices);
 
     /// <summary>An item is always one of a unique's variants. The only one is how the server moves a unique to another base.
     /// Without implicits of its own it has the unique's.</summary>
@@ -91,24 +91,24 @@ sealed class ModdedMods
             else if (format < 1) throw new FormatException("no such format");
             if (format != 1) return;
             var changed = root.GetProperty("changed");
-            Each(changed, "ascendancies", (id, own) => { if (Text(own, "name") is { Length: > 0 } name) modded.Ascendancies[id] = name; });
-            Each(changed, "passives", (_, own) => modded.Passives[own.GetProperty("skill").GetInt32()] = Text(own, "name"));
-            Each(changed, "modifiers", (id, own) => modded.Modifiers[id] = ReadModifier(own, modded._stats.GetValueOrDefault(id)));
-            Each(changed, "bases", (id, own) => modded.Bases[id] = ReadBase(own));
-            Each(changed, "uniques", (_, own) => modded.Uniques.Add(ReadUnique(own)));
-            Each(changed, "baseLevels", (id, own) => modded.BaseLevels[id] = own.GetProperty("level").GetInt32());
+            modded.Each(changed, "ascendancies", (id, own) => { if (Text(own, "name") is { Length: > 0 } name) modded.Ascendancies[id] = name; });
+            modded.Each(changed, "passives", (_, own) => modded.Passives[own.GetProperty("skill").GetInt32()] = Text(own, "name"));
+            modded.Each(changed, "modifiers", (id, own) => modded.Modifiers[id] = ReadModifier(own, modded._stats.GetValueOrDefault(id)));
+            modded.Each(changed, "bases", (id, own) => modded.Bases[id] = ReadBase(own));
+            modded.Each(changed, "uniques", (_, own) => modded.Uniques.Add(ReadUnique(own)));
+            modded.Each(changed, "baseLevels", (id, own) => modded.BaseLevels[id] = own.GetProperty("level").GetInt32());
             if (root.TryGetProperty("removed", out var removed)) modded.Removed.UnionWith(Texts(removed, "modifiers"));
         }, () => modded.Unread = ["The server's changes could not be read from mods/evrybuildsync/modded.json, so the game's own numbers are used."]);
         return modded;
     }
 
     /// <summary>An entry that can't be read is left out; the game's stays.</summary>
-    static void Each(JsonElement changed, string kind, Action<string, JsonElement> read)
+    void Each(JsonElement changed, string kind, Action<string, JsonElement> read)
     {
         if (!changed.TryGetProperty(kind, out var entries)) return;
         foreach (var entry in entries.EnumerateObject())
             try { read(entry.Name, entry.Value); }
-            catch (Exception e) when (Unreadable(e)) { }
+            catch (Exception e) when (Unreadable(e)) { Unread = [.. Unread, $"The server's change of {entry.Name} ({kind}) could not be read."]; }
     }
 
     static bool Unreadable(Exception e) => e is JsonException or InvalidOperationException or KeyNotFoundException or FormatException
@@ -145,12 +145,14 @@ sealed class ModdedMods
             return id;
         })];
         List<string> implicits = [.. Ids(own.GetProperty("implicits"))], mods = [.. Ids(own.GetProperty("mods"))];
+        bool choices = false;
         // A list of which every item has all, as Item Forge writes what it adds. Enchantments are not among a unique's own.
         if (own.TryGetProperty("groups", out var groups))
             foreach (var group in groups.EnumerateArray())
             {
                 string section = group.TryGetProperty("section", out var named) ? named.GetString() ?? "" : "Explicit";
                 var options = group.GetProperty("options");
+                choices |= section != "Hidden" && options.GetArrayLength() > group.GetProperty("count").GetInt32();
                 if (options.GetArrayLength() > group.GetProperty("count").GetInt32() || section is not ("Explicit" or "Implicit")) continue;
                 (section == "Implicit" ? implicits : mods).AddRange(Ids(options));
             }
@@ -161,7 +163,7 @@ sealed class ModdedMods
                 string on = one.TryGetProperty("base", out var moved) && moved.ValueKind == JsonValueKind.String ? moved.GetString()! : Text(own, "base");
                 variants.Add(new(on, Ids(one.GetProperty("mods")), one.TryGetProperty("implicits", out var its) ? Ids(its) : null));
             }
-        return new(Text(own, "name"), Text(own, "base"), [.. implicits], [.. mods], own.TryGetProperty("corrupted", out var corrupted) && corrupted.GetBoolean(), tops, variants);
+        return new(Text(own, "name"), Text(own, "base"), [.. implicits], [.. mods], own.TryGetProperty("corrupted", out var corrupted) && corrupted.GetBoolean(), tops, variants, choices || variants.Count > 1);
     }
 
     static BaseItem ReadBase(JsonElement own)

@@ -2158,7 +2158,7 @@ function calcs.perform(env, skipEHP)
 					end
 					if breakdown then
 						local row = {
-							req = req > output[breakdownAttr] and colorCodes.NEGATIVE..req or req,
+							req = req > (output[breakdownAttr] or 0) and colorCodes.NEGATIVE..req or req,
 							reqNum = req,
 							source = reqSource.source,
 						}

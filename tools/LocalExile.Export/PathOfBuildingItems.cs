@@ -366,7 +366,9 @@ static class PathOfBuildingItems
         var unresolved = new List<(ParsedMod Line, string Reason)>();
         var translated = new List<(ParsedMod Line, ItemMod Mod)>();
         // Of these the server's catalogue doesn't have the player's choice, so a line that is left out stays left out.
-        bool choices = variantGroups.Count > 0 || item.Rarity == ItemRarity.Unique && catalog.Modded?.Changed(title!, type)?.Variants.Count > 1;
+        bool choices = variantGroups.Count > 0 || item.Rarity == ItemRarity.Unique && catalog.Modded?.Changed(title!, type)?.Choices == true;
+        // An imported item has no marks that say which lines were chosen: then each of them can be.
+        bool marked = rawMods.Any(m => m.Chosen);
         int modIndex = 0;
         // PoB ItemsTab:Load numbers the separate modifier lists, including inactive variant lines.
         foreach (var rawMod in rawMods.OrderBy(m => m.Section switch
@@ -409,7 +411,7 @@ static class PathOfBuildingItems
             }
             var named = found.SelectMany(f => f.Lines).ToHashSet();
             for (int i = 0; i < unresolved.Count; i++)
-                if (!named.Contains(i)) warnings.Add($"Skipped {(choices && unresolved[i].Line.Chosen ? ChosenModifier : "modifier")} on {type.Name}: {unresolved[i].Reason}.");
+                if (!named.Contains(i)) warnings.Add($"Skipped {(choices && (unresolved[i].Line.Chosen || !marked) ? ChosenModifier : "modifier")} on {type.Name}: {unresolved[i].Reason}.");
             translated = [.. translated.Where((_, i) => !named.Contains(i + unresolved.Count))];
             // The strict checks below compare this client's own numbers with PoB's. Text matches can differ slightly.
             omittedModifiers = true;

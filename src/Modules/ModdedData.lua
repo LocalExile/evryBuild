@@ -189,7 +189,7 @@ local function readFile(path, maxSize)
 	file:seek("set")
 	local text = size and size <= (maxSize or M.maxSize) and file:read("*a") or nil
 	file:close()
-	return text
+	return text, size
 end
 
 -- Where the settings are, worked out as Main.lua does; it isn't known yet when the versions are.
@@ -253,8 +253,12 @@ end
 function M:Load()
 	local path = filePath(userFolder())
 	if not path then return end
-	self.text = readFile(path)
-	if not self.text then return end
+	local size
+	self.text, size = readFile(path)
+	if not self.text then
+		if size then self.error = "The changes of your mods could not be read: the file is too large" end
+		return
+	end
 	self.loaded = self.text
 	local snapshot, err = decode(self.text)
 	if not snapshot then
@@ -594,6 +598,7 @@ function M:PatchTree(tree)
 			node.isNotable, node.isKeystone = entry.notable, entry.keystone
 			if not entry.socket then noLongerSocket(tree, node, id) end
 			node.isJewelSocket, node.isAscendancyStart = entry.socket, entry.ascendancyStart
+			if entry.notable or entry.keystone then node.isMastery = nil end
 			node.isMultipleChoice, node.isMultipleChoiceOption = entry.choice, entry.option
 			node.grantedPassivePoints = entry.points
 			node.flavourText = entry.flavour and { (entry.flavour:gsub("\r", "")) } or nil
@@ -613,7 +618,9 @@ function M:PatchTree(tree)
 		end
 		for other in pairs(links) do
 			local to = tree.nodes[other]
-			if other ~= id and to and not inClusterJewel(to) and not neighbours(node)[other] then
+			-- Not to one that isn't shown, nor to one at the same place: there is no line to draw.
+			local shown = to and to.group and not inClusterJewel(to) and not (to.group == node.group and to.orbit == 0 and node.orbit == 0)
+			if other ~= id and shown and not neighbours(node)[other] then
 				-- The passives that only cluster jewels have come without these lists.
 				node.out, to["in"] = node.out or { }, to["in"] or { }
 				t_insert(node.out, tostring(other))
@@ -911,7 +918,8 @@ local function newBase(data, entry)
 	end
 	local base = copyTable(data.itemBases[best])
 	base.req, base.flavourText = { level = entry.level > 1 and entry.level or nil }, nil
-	data.itemBases[entry.name] = base
+	-- As the names of items are read.
+	data.itemBases[sanitiseText(entry.name)] = base
 	return base
 end
 
@@ -941,7 +949,8 @@ local function patchBase(base, entry)
 		for name, values in pairs({ Armour = armour.armour, Evasion = armour.evasion, EnergyShield = armour.energyShield, Ward = armour.ward }) do
 			base.armour[name.."BaseMin"], base.armour[name.."BaseMax"] = nonZero(values[1]), nonZero(values[2])
 		end
-		base.armour.BlockChance = nonZero(armour.block)
+		-- A shield always has one.
+		base.armour.BlockChance = base.type == "Shield" and armour.block or nonZero(armour.block)
 	end
 	if flask and base.flask then
 		base.flask.life, base.flask.mana = nonZero(flask.life), nonZero(flask.mana)
@@ -992,6 +1001,9 @@ end
 
 -- Lines of a unique in evryBuild that are not its modifiers and stay when it changes.
 local keptLines = { League = true, Source = true, Upgrade = true, Radius = true, LevelReq = true, ["Requires Level"] = true, ["Talisman Tier"] = true }
+
+-- evryBuild makes these once the tree is there.
+local madeFromTree = { ["Impossible Escape"] = true, ["Skin of the Lords"] = true, ["Forbidden Flame"] = true, ["Forbidden Flesh"] = true }
 
 local radiusStats = { local_jewel_effect_base_radius = true }
 
@@ -1288,6 +1300,7 @@ function M:PatchUniques(data)
 	-- The base of a text from here, which can have more than one.
 	local added, baseOf = { }, { }
 	each("uniques", function(_, entry)
+		if madeFromTree[plain(entry.name)] then return end
 		local found = places[plain(entry.name)] or { }
 		local place = #found == 1 and found[1]
 		for _, one in ipairs(found) do
@@ -1497,10 +1510,20 @@ M.attributeBonuses = {
 }
 
 local notSupported = { }
+-- Whether there is a number to multiply: "Cannot be Frozen" has none.
+local function canScale(list)
+	for _, mod in ipairs(list) do
+		local value = mod.value
+		if type(value) == "table" then value = value.mod and value.mod.value or value.value end
+		if type(value) ~= "number" then return false end
+	end
+	return true
+end
+
 local function addLines(modDB, stats, source, tag)
 	for _, line in ipairs(M.Lines(stats)) do
 		local list, extra = modLib.parseMod(line)
-		if list and not extra then
+		if list and not extra and (not tag or canScale(list)) then
 			for _, mod in ipairs(list) do
 				mod = modLib.setSource(copyTable(mod), source)
 				if tag then t_insert(mod, copyTable(tag)) end

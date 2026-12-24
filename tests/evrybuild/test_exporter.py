@@ -405,6 +405,9 @@ class ItemSendTests(ExportBase):
         preview=self.send(name='Chosen',item=item%'Has an effect of its own (NoSockets)'); self.assertFalse(any('chosen' in w for w in preview['warnings']),preview)
         self.assertTrue(self.send('item-send',name='Chosen',item=item%'Has an effect of its own (NoSockets)',previewKey=preview['previewKey'])['ok'])
         self.assertEqual(['Life','Speed','NoSockets'],[m['Id'] for m in self.saved('Chosen')['Inventories']['0'][-1]['Item']['Mods']])
+        # As an import has it: without the marks.
+        plain=self.send(name='Chosen',item='Rarity: UNIQUE\nFixture\nIron Ring\nImplicits: 0\nNobody knows this')
+        self.assertTrue(plain['incompleteUnique'] and any('Nobody knows this' in w for w in plain['warnings']),plain)
         preview=self.send(name='Chosen',item=item%'Nobody knows this'); self.assertTrue(preview['incompleteUnique'],preview)
         self.assertTrue(any('Skipped chosen modifier' in w and 'Nobody knows this' in w for w in preview['warnings']),preview['warnings'])
 
@@ -418,6 +421,7 @@ class ItemSendTests(ExportBase):
         self.assertFalse(warned('could not be read'))
         for damaged in ('{"format":','{"format":1,"changed":[]}','{"format":"x"}','{"format":0}','[]'):
             (folder/'modded.json').write_text(damaged); self.assertTrue(warned('could not be read'),damaged)
+        (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{'ascendancies':{},'modifiers':{'Broken':{'hash':1}}}})); self.assertTrue(warned('change of Broken'))
         self.assertFalse(warned('older than')); self.character('Newer'); own(2,1,10)
         self.assertTrue(any('older than' in w for w in self.send(name='Newer')['warnings']))
         reply=run_exporter(dict(operation='import',database=str(self.database),dataFolder=str(self.data),account='alice',league='Standard',name='Newer'),self.gateway_env)[0]

@@ -526,23 +526,30 @@ io.stdout:write("\nRESULT ", require("dkjson").encode(result), "\n")
 def unusual(level, duration, corpse, radius):
     return {name: {'cast': 1000, 'stats': stats} for name, stats in {
         'HolyFlameTotem': {':requires': level}, 'StormBrand': {':requires': 1, 'base_skill_effect_duration': duration},
+        'SupportSpellTotem': {':requires': 1, 'totem_support_gem_level': level},
         'Unearth': {':requires': 1, 'unearth_base_corpse_level': corpse},
         'ExplosiveTrap': {':requires': 1, 'active_skill_base_tertiary_area_of_effect_radius': radius}}.items()}
 
 # Values a mod can give that the game never has. 36931 is a socket within a large cluster jewel, 26725 the one it is in.
 UNUSUAL = {'format': 1, 'changed': {'skills': unusual(0, 0, 0, 0),
     'passives': {'nested': {'skill': 36931, 'name': 'Small Jewel Socket', 'socket': True, 'stats': [], 'icon': '', 'links': [26725], 'at': [-6915.5, 2421.9, 2, 3]},
+        # At the same place as another, and beside one that only a cluster jewel has.
+        **{f'twin{n}': {'skill': 62010 + n, 'name': 'Twin', 'stats': [], 'icon': '', 'links': [62011 - n, 408], 'at': [9500, 9500, 0, 0]} for n in (0, 1)},
         'by_nested': {'skill': 62005, 'name': 'Beside', 'stats': [], 'icon': '', 'links': [36931], 'at': [9000, 9000, 0, 0]},
         'small': {'skill': 33989, 'name': 'Small Now', 'stats': [], 'icon': '', 'links': [], 'at': [-9000, -9000, 0, 0]},
         'notable': {'skill': 26725, 'name': 'Once a Socket', 'notable': True, 'stats': [['base_maximum_life', 50]], 'icon': '', 'links': [], 'at': [-9000, 9000, 0, 0]}},
-    'bases': {'Metadata/Items/Armours/BodyArmours/BodyInt17': {**SNAPSHOT['changed']['bases']['Metadata/Items/Armours/BodyArmours/BodyInt17'], 'affixes': [20, 20]}},
-    'uniques': {'Test Band': {'name': 'Test Band', 'base': 'Iron Ring', 'implicits': [], 'mods': [], 'groups': [
+    'bases': {'Metadata/Items/Armours/BodyArmours/BodyInt17': {**SNAPSHOT['changed']['bases']['Metadata/Items/Armours/BodyArmours/BodyInt17'], 'affixes': [20, 20]},
+        'Metadata/Items/Armours/Shields/ShieldInt99': {'name': 'Titanium Spirit Shield', 'class': 'Shield', 'domain': 1, 'tags': ['armour', 'default', 'focus', 'int_armour', 'shield', 'top_tier_base_item_type'],
+            'level': 68, 'requires': [0, 0, 159], 'implicits': [], 'armour': {'armour': [0, 0], 'evasion': [0, 0], 'energyShield': [67, 77], 'ward': [0, 0], 'block': 0}},
+        'Metadata/Items/Test/Accent': {'name': 'Caf\u00e9 Band', 'class': 'Ring', 'domain': 1, 'tags': ['default', 'ring'], 'level': 1, 'requires': [0, 0, 0], 'implicits': []}},
+    'uniques': {'Skin of the Lords': {'name': 'Skin of the Lords', 'base': 'Simple Robe', 'implicits': [], 'mods': []}, 'Test Band': {'name': 'Test Band', 'base': 'Iron Ring', 'implicits': [], 'mods': [], 'groups': [
         {'section': 'Explicit', 'count': 0, 'options': [stat_mod('base_maximum_life', 5, 5), stat_mod('base_maximum_mana', 6, 6)]},
         {'section': 'Explicit', 'count': 2, 'options': [stat_mod('additional_strength', n, n) for n in (1, 2, 3)]}]}}},
-    'removed': {}, 'grants': {}}
+    'removed': {}, 'grants': {'odd': {'attributeStats': [{'attribute': 'strength', 'per': 1, 'stats': [['base_cannot_be_frozen', 1], ['base_maximum_mana', 1000]]}],
+        'player': [{'class': None, 'ascendancies': None, 'stats': [['support_gems_socketed_in_amulet_also_support_body_skills', 1], ['attribute_requirements_can_be_satisfied_by_%_of_ascendance', 10]]}]}}}
 UNUSUAL_SCRIPT = r'''
 dofile("HeadlessWrapper.lua")
-local result = { skills = { }, missing = 0 }
+local result = { skills = { }, missing = 0, error = moddedData.error }
 newBuild()
 local spec = build.spec
 for _, connector in pairs(spec.tree.connectors) do
@@ -553,7 +560,14 @@ result.node = { node.type, spec.tree.notableMap["once a socket"] ~= nil, spec.tr
 local rare = new("Item"):Item("Rarity: RARE\nTest\nVaal Regalia\nCrafted: true\nImplicits: 0\n")
 result.limits = { rare.prefixes.limit, rare.suffixes.limit }
 result.small = { spec.nodes[33989].type, spec.nodes[33989].isJewelSocket ~= nil }
-result.unique = data.uniques.modded[1]
+result.unique, result.uniques = data.uniques.modded[1], #data.uniques.modded
+result.accent = new("Item"):Item("Rarity: NORMAL\nCaf\195\169 Band\n").baseName
+local function frame() build.buildFlag = true; runCallback("OnFrame"); build.calcsTab:BuildOutput(); return build.calcsTab.mainOutput end
+result.mana = frame().Mana
+build.itemsTab:CreateDisplayItemFromRaw("Rarity: NORMAL\nTitanium Spirit Shield\n"); build.itemsTab:AddDisplayItem()
+result.shield = { frame().ShieldBlockChance, build.itemsTab.slots["Weapon 2"].selItemId ~= 0 }
+newBuild(); build.skillsTab:PasteSocketGroup("Slot: Body Armour\nFireball 20/0  1\nSpell Totem 20/0  1\n"); build.mainSocketGroup = 1
+result.spellTotem = frame().TotemLife
 for _, name in ipairs({ "Holy Flame Totem", "Storm Brand", "Unearth", "Explosive Trap" }) do
 	newBuild(); build.skillsTab:PasteSocketGroup("Slot: Body Armour\n"..name.." 20/0  1\n"); build.mainSocketGroup = 1
 	local ok, err = pcall(function()
@@ -676,9 +690,19 @@ class Modded(unittest.TestCase):
             self.assertGreater(result['skills']['Holy Flame Totem'][0], 0)
         self.assertEqual((0, 1), (self.unusual['skills']['Storm Brand'][1], self.unusual['skills']['Unearth'][2]))
         self.assertEqual(100, self.high['skills']['Unearth'][2])
+        self.assertGreater(self.high['spellTotem'], self.unusual['spellTotem'])
+
+    def test_a_shield_without_block_and_character_stats_that_cannot_be_scaled(self):
+        self.assertEqual([0, True], self.unusual['shield'])
+        self.assertGreater(self.unusual['mana'], 5000)
+
+    def test_names_with_accents_and_uniques_made_from_the_tree(self):
+        self.assertEqual('Caf?? Band', self.unusual['accent'])
+        self.assertEqual(1, self.unusual['uniques'])
 
     def test_sockets_that_cannot_be_on_the_tree_and_those_that_are_none_any_more(self):
         self.assertEqual(0, self.unusual['missing'])
+        self.assertNotIn('error', self.unusual)
         self.assertEqual(['Notable', True, True, True], self.unusual['node'])
         self.assertEqual(['Normal', False], self.unusual['small'])
 

@@ -1614,8 +1614,11 @@ function calcs.initEnv(build, mode, override, specEnv)
 		-- Process supports and put them into the correct buckets
 		env.crossLinkedSupportGroups = {}
 		for _, mod in ipairs(env.modDB:Tabulate("LIST", nil, "LinkedSupport")) do
-			env.crossLinkedSupportGroups[mod.mod.sourceSlot] = env.crossLinkedSupportGroups[mod.mod.sourceSlot] or {}
-			t_insert(env.crossLinkedSupportGroups[mod.mod.sourceSlot], mod.value.targetSlotName)
+			-- Only an item has sockets to link from.
+			if mod.mod.sourceSlot then
+				env.crossLinkedSupportGroups[mod.mod.sourceSlot] = env.crossLinkedSupportGroups[mod.mod.sourceSlot] or {}
+				t_insert(env.crossLinkedSupportGroups[mod.mod.sourceSlot], mod.value.targetSlotName)
+			end
 		end
 
 		local supportLists = { }

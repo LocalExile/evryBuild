@@ -337,6 +337,8 @@ end
 -- Keep defensive Totem pools in step with the Totem Life shown in the skill calculations.
 function calcs.calcTotemLife(env, activeSkill)
 	local lifeMod = calcLib.mod(activeSkill.skillModList, activeSkill.skillCfg, "TotemLife")
+	-- A server's mods can give a skill or its support any level.
+	activeSkill.skillData.totemLevel = m_max(1, m_min(m_floor(activeSkill.skillData.totemLevel or 1), #env.data.monsterAllyLifeTable))
 	local life = round(m_floor(env.data.monsterAllyLifeTable[activeSkill.skillData.totemLevel] * env.data.totemLifeMult[activeSkill.skillTotemId]) * lifeMod)
 	return life, lifeMod
 end
@@ -1475,7 +1477,7 @@ function calcs.offence(env, actor, activeSkill)
 	end
 
 	if skillFlags.corpse then
-		output.CorpseLevel = m_max(1, m_min(skillModList:Sum("BASE", skillCfg, "CorpseLevel"), #env.data.monsterLifeTable))
+		output.CorpseLevel = m_max(1, m_min(m_floor(skillModList:Sum("BASE", skillCfg, "CorpseLevel")), #env.data.monsterLifeTable))
 		output.BaseCorpseLife = env.data.monsterLifeTable[output.CorpseLevel or 1] * (env.data.monsterVarietyLifeMult[skillData.corpseMonsterVariety] or 1) * (env.data.mapLevelLifeMult[env.enemyLevel] or 1)
 		output.CorpseLifeInc = 1 + (skillModList:Sum("INC", skillCfg, "CorpseLife") or 0) / 100
 		output.CorpseLife = output.BaseCorpseLife * output.CorpseLifeInc
