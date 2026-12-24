@@ -592,8 +592,8 @@ function M:PatchTree(tree)
 			if type(entry.icon) == "string" then node.icon = entry.icon:gsub("%.dds$", ".png") end
 			node.ascendancyName = ascendancy
 			node.isNotable, node.isKeystone = entry.notable, entry.keystone
-			if (entry.notable or entry.keystone) and not entry.socket then noLongerSocket(tree, node, id) end
-			node.isJewelSocket, node.isAscendancyStart = entry.socket or node.isJewelSocket, entry.ascendancyStart
+			if not entry.socket then noLongerSocket(tree, node, id) end
+			node.isJewelSocket, node.isAscendancyStart = entry.socket, entry.ascendancyStart
 			node.isMultipleChoice, node.isMultipleChoiceOption = entry.choice, entry.option
 			node.grantedPassivePoints = entry.points
 			node.flavourText = entry.flavour and { (entry.flavour:gsub("\r", "")) } or nil
@@ -881,6 +881,7 @@ local function sameBase(found, entry, usual)
 	return best
 end
 
+-- evryBuild's types by the game's class.
 local classTypes = {
 	["One Hand Axe"] = "One Handed Axe", ["One Hand Mace"] = "One Handed Mace", ["One Hand Sword"] = "One Handed Sword", ["Thrusting One Hand Sword"] = "One Handed Sword",
 	["Two Hand Axe"] = "Two Handed Axe", ["Two Hand Mace"] = "Two Handed Mace", ["Two Hand Sword"] = "Two Handed Sword", ["Rune Dagger"] = "Dagger", Warstaff = "Staff",
@@ -913,8 +914,6 @@ local function newBase(data, entry)
 	data.itemBases[entry.name] = base
 	return base
 end
-
--- evryBuild's types by the game's class.
 
 local function nonZero(value) return value ~= 0 and value or nil end
 
@@ -998,7 +997,7 @@ local radiusStats = { local_jewel_effect_base_radius = true }
 
 -- Whether the item has some of the list, and not all of it or something nobody sees.
 local function isChoice(group)
-	return group.section ~= "Hidden" and #group.options > group.count
+	return group.section ~= "Hidden" and group.count > 0 and #group.options > group.count
 end
 
 local function uniqueHeader(raw)
@@ -1237,8 +1236,8 @@ local function writeUnique(data, entry, old)
 			at, group = at + #choices, 2
 		end
 		for _, choice in ipairs(entry.groups or { }) do
-			for i = 1, isChoice(choice) and m_max(1, m_min(choice.count, 12)) or 0 do
-				t_insert(out, "Selected Variant Group: "..group.."="..(at + (i - 1) % m_max(1, #choice.options)))
+			for i = 1, isChoice(choice) and m_min(choice.count, 12) or 0 do
+				t_insert(out, "Selected Variant Group: "..group.."="..(at + (i - 1) % #choice.options))
 				group = group + 1
 			end
 			if isChoice(choice) then at = at + #choice.options end
@@ -1272,16 +1271,16 @@ function M:PatchUniques(data)
 			end
 		end
 	end
-	local function numbers(lines)
+	local function numbersIn(lines)
 		local found = { }
-		for number in table.concat(lines, " "):gmatch("%d+%.?%d*") do found[#found + 1] = number end
-		table.sort(found)
-		return table.concat(found, " ")
+		for number in t_concat(lines, " "):gmatch("%d+%.?%d*") do found[#found + 1] = number end
+		t_sort(found)
+		return t_concat(found, " ")
 	end
 	-- One with other rolls. The texts of the rest stay evryBuild's own.
 	local function reroll(mod, stats)
 		local lines = M.Lines(stats)
-		if #lines == 0 or numbers(lines) == numbers(mod) then return end
+		if #lines == 0 or numbersIn(lines) == numbersIn(mod) then return end
 		for i = 1, m_max(#lines, #mod) do mod[i] = lines[i] end
 		mod.statOrder = { }
 		for i = 1, #lines do mod.statOrder[i] = i end
@@ -1441,8 +1440,8 @@ local function moddedSkill(skill, entry)
 				for level, numbers in pairs(new.levels) do
 					local now, was = at(values[name] or 0, level) - fixed, (before[level][name] or 0) - fixed
 					if now ~= was then
-						local kind = numbers.statInterpolation and numbers.statInterpolation[i]
-						if kind == 3 and was ~= 0 then
+						local interpolation = numbers.statInterpolation and numbers.statInterpolation[i]
+						if interpolation == 3 and was ~= 0 then
 							numbers[i] = numbers[i] * now / was
 						else
 							numbers[i] = now

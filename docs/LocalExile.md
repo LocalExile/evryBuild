@@ -169,11 +169,12 @@ If anything is changed, there is a version **3.29 Modded**, which new builds use
 - uniques, base items, modifiers with their rolls and where they roll, and how many modifiers items can have;
 - the numbers of gems at every level, and what mods give characters or attributes.
 
-The values are the server's own, with all mods together: a passive one mod raises from +3 to +5 and another doubles gives +10.
-Builds saved with 3.29 keep it. **Convert** in the **Tree** tab changes them. The tree, gems and character stats follow a build's
-version; uniques, base items and modifiers are the changed ones in every version. Items already in a build keep their lines: add
-a changed unique again to get its new ones. Changing the affixes of a crafted item applies the server's limits, so it can lose some. A build saved with 3.29 Modded opens as 3.29, with a message, where evryBuild doesn't
-have the changes.
+The values are the server's own, with all mods together: a passive one mod raises from +3 to +5 and another doubles gives
++10. Builds saved with 3.29 keep it. **Convert** in the **Tree** tab changes them. The tree, gems and character stats follow
+a build's version; uniques, base items and modifiers are the changed ones in every version. Items already in a build keep
+their lines: add a changed unique again to get its new ones. Changing the affixes of a crafted item applies the server's
+limits, so it can lose some. A build saved with 3.29 Modded opens as 3.29, with a message, where evryBuild doesn't have the
+changes.
 
 Not covered:
 
@@ -196,16 +197,17 @@ Not covered:
 - changes to the Atlas and Genesis trees and to what timeless jewels do;
 - a fourth ascendancy of a class in links to a tree. A link of 3.29 opens as 3.29 Modded.
 
-**Export to LocalExile** and **Send to LocalExile** use the changed modifiers, base items and uniques in the data folder. Base
-items that a mod added, and uniques with a name the game doesn't have, are skipped with a warning by the export and refused by **Send**. The export checks passives against
-the game's own tree: it also skips those a mod added, and those that are only connected through a mod's changes.
+**Export to LocalExile** and **Send to LocalExile** use the changed modifiers, base items and uniques in the data folder.
+Base items that a mod added, and uniques with a name the game doesn't have, are skipped with a warning by the export and
+refused by **Send**. The export checks passives against the game's own tree: it also skips those a mod added, and those that
+are only connected through a mod's changes.
 
 evryBuild says when there are other changes than those it uses: save the build and restart it. To stop using them, remove the
 server mod, delete `mods/evrybuildsync` in the data folder if it is still there, and restart evryBuild.
 
-To use another file for planning, set the environment variable `EVRYBUILD_MODDED` to its path; one that doesn't exist turns the
-version off. It is for the planner alone: **Import**, **Export** and **Send** always go by the data folder of the chosen database, as the
-character there is that server's.
+To use another file for planning, set the environment variable `EVRYBUILD_MODDED` to its path; one that doesn't exist turns
+the version off. It is for the planner alone: **Import**, **Export** and **Send** always go by the data folder of the chosen
+database, as the character there is that server's.
 
 **Import from LocalExile** names items and classes as in the data folder, and leaves out items on base items that only the server has.
 

@@ -14,8 +14,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / 'runtime'
 
-# life189 gives 5% increased Armour and maximum Life in the game. Here one mod made it +5 to maximum Life and another
-# doubles every passive: the server's own total, 10, is what counts.
 # Of the game's item classes that share a type here.
 NEW_BASES = [('Life', 'LifeFlask'), ('Mana', 'ManaFlask'), ('Hybrid', 'HybridFlask'), ('Utility', 'UtilityFlask'), ('Sword', 'One Hand Sword'),
     ('Rapier', 'Thrusting One Hand Sword'), ('Dagger', 'Dagger'), ('Rune', 'Rune Dagger'), ('Staff', 'Staff'), ('Warstaff', 'Warstaff'), ('Eye', 'AbyssJewel'), ('Charm', 'AnimalCharm')]
@@ -23,6 +21,8 @@ NEW_BASES = [('Life', 'LifeFlask'), ('Mana', 'ManaFlask'), ('Hybrid', 'HybridFla
 ICON = 'Art/2DArt/SkillIcons/passives/AttackTotemMultiple.png'
 def stat_mod(stat, low, high): return {'id': 'Test', 'stats': [[stat, low, high]]}
 
+# life189 gives 5% increased Armour and maximum Life in the game. Here one mod made it +5 to maximum Life and another
+# doubles every passive: the server's own total, 10, is what counts.
 SNAPSHOT = {
     'format': 1,
     'changed': {
@@ -533,10 +533,12 @@ def unusual(level, duration, corpse, radius):
 UNUSUAL = {'format': 1, 'changed': {'skills': unusual(0, 0, 0, 0),
     'passives': {'nested': {'skill': 36931, 'name': 'Small Jewel Socket', 'socket': True, 'stats': [], 'icon': '', 'links': [26725], 'at': [-6915.5, 2421.9, 2, 3]},
         'by_nested': {'skill': 62005, 'name': 'Beside', 'stats': [], 'icon': '', 'links': [36931], 'at': [9000, 9000, 0, 0]},
+        'small': {'skill': 33989, 'name': 'Small Now', 'stats': [], 'icon': '', 'links': [], 'at': [-9000, -9000, 0, 0]},
         'notable': {'skill': 26725, 'name': 'Once a Socket', 'notable': True, 'stats': [['base_maximum_life', 50]], 'icon': '', 'links': [], 'at': [-9000, 9000, 0, 0]}},
     'bases': {'Metadata/Items/Armours/BodyArmours/BodyInt17': {**SNAPSHOT['changed']['bases']['Metadata/Items/Armours/BodyArmours/BodyInt17'], 'affixes': [20, 20]}},
     'uniques': {'Test Band': {'name': 'Test Band', 'base': 'Iron Ring', 'implicits': [], 'mods': [], 'groups': [
-        {'section': 'Explicit', 'count': 0, 'options': [stat_mod('base_maximum_life', 5, 5), stat_mod('base_maximum_mana', 6, 6)]}]}}},
+        {'section': 'Explicit', 'count': 0, 'options': [stat_mod('base_maximum_life', 5, 5), stat_mod('base_maximum_mana', 6, 6)]},
+        {'section': 'Explicit', 'count': 2, 'options': [stat_mod('additional_strength', n, n) for n in (1, 2, 3)]}]}}},
     'removed': {}, 'grants': {}}
 UNUSUAL_SCRIPT = r'''
 dofile("HeadlessWrapper.lua")
@@ -550,6 +552,7 @@ local node = spec.nodes[26725]
 result.node = { node.type, spec.tree.notableMap["once a socket"] ~= nil, spec.tree.sockets[26725] == nil, isValueInArray(spec.tree.formerSockets, 26725) ~= nil }
 local rare = new("Item"):Item("Rarity: RARE\nTest\nVaal Regalia\nCrafted: true\nImplicits: 0\n")
 result.limits = { rare.prefixes.limit, rare.suffixes.limit }
+result.small = { spec.nodes[33989].type, spec.nodes[33989].isJewelSocket ~= nil }
 result.unique = data.uniques.modded[1]
 for _, name in ipairs({ "Holy Flame Totem", "Storm Brand", "Unearth", "Explosive Trap" }) do
 	newBuild(); build.skillsTab:PasteSocketGroup("Slot: Body Armour\n"..name.." 20/0  1\n"); build.mainSocketGroup = 1
@@ -677,10 +680,12 @@ class Modded(unittest.TestCase):
     def test_sockets_that_cannot_be_on_the_tree_and_those_that_are_none_any_more(self):
         self.assertEqual(0, self.unusual['missing'])
         self.assertEqual(['Notable', True, True, True], self.unusual['node'])
+        self.assertEqual(['Normal', False], self.unusual['small'])
 
     def test_limits_over_the_cap_and_a_choice_of_nothing(self):
         self.assertEqual([15, 15], self.unusual['limits'])
         self.assertNotIn('maximum', self.unusual['unique'])
+        self.assertEqual(['1=1', '2=2'], [line[24:] for line in self.unusual['unique'].splitlines() if line.startswith('Selected Variant Group: ')])
 
     def test_a_new_ascendancy_without_a_colour_can_be_drawn(self):
         self.assertEqual('ffffff', self.modded['colour'])

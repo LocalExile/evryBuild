@@ -415,6 +415,9 @@ class ItemSendTests(ExportBase):
             'level':1,'group':'OwnFx','stats':[['display_own_effect',*roll]],'weights':[]}}}}))
         def warned(text): return any(text in w for w in self.send(item='Rarity: MAGIC\nIron Ring\nImplicits: 0\nHas an effect of its own (OwnFx)')['warnings'])
         own(1,1,10); self.assertTrue(warned('top of its roll')); own(1,3,3); self.assertFalse(warned('top of its roll'))
+        self.assertFalse(warned('could not be read'))
+        for damaged in ('{"format":','{"format":1,"changed":[]}','{"format":"x"}','{"format":0}','[]'):
+            (folder/'modded.json').write_text(damaged); self.assertTrue(warned('could not be read'),damaged)
         self.assertFalse(warned('older than')); self.character('Newer'); own(2,1,10)
         self.assertTrue(any('older than' in w for w in self.send(name='Newer')['warnings']))
         reply=run_exporter(dict(operation='import',database=str(self.database),dataFolder=str(self.data),account='alice',league='Standard',name='Newer'),self.gateway_env)[0]

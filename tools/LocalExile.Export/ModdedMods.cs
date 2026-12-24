@@ -87,7 +87,8 @@ sealed class ModdedMods
         Read(folder, "modded.json", root =>
         {
             int format = root.GetProperty("format").GetInt32();
-            if (format > 1) modded.Unread = ["The server's mods were left out: this evryBuild is older than their evryBuild Sync."];
+            if (format > 1) modded.Unread = ["The server's changes were left out: this evryBuild is older than its evryBuild Sync."];
+            else if (format < 1) throw new FormatException("no such format");
             if (format != 1) return;
             var changed = root.GetProperty("changed");
             Each(changed, "ascendancies", (id, own) => { if (Text(own, "name") is { Length: > 0 } name) modded.Ascendancies[id] = name; });
@@ -97,7 +98,7 @@ sealed class ModdedMods
             Each(changed, "uniques", (_, own) => modded.Uniques.Add(ReadUnique(own)));
             Each(changed, "baseLevels", (id, own) => modded.BaseLevels[id] = own.GetProperty("level").GetInt32());
             if (root.TryGetProperty("removed", out var removed)) modded.Removed.UnionWith(Texts(removed, "modifiers"));
-        });
+        }, () => modded.Unread = ["The server's changes could not be read from mods/evrybuildsync/modded.json, so the game's own numbers are used."]);
         return modded;
     }
 
@@ -206,16 +207,17 @@ sealed class ModdedMods
     }
 
     /// <summary>Without the server mod there is no file; one that can't be read counts as none.</summary>
-    static void Read(string folder, string name, Action<JsonElement> read)
+    static void Read(string folder, string name, Action<JsonElement> read, Action? unread = null)
     {
         var file = new FileInfo(Path.Combine(folder, "mods", "evrybuildsync", name));
         try
         {
-            if (!file.Exists || file.Length > MaxSize) return;
+            if (!file.Exists) return;
+            if (file.Length > MaxSize) throw new IOException("too large");
             using var document = JsonDocument.Parse(File.ReadAllBytes(file.FullName));
             read(document.RootElement);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException || Unreadable(e)) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException || Unreadable(e)) { unread?.Invoke(); }
     }
 
     /// <summary>The modifier for evryBuild to word: <c>{modded:Id;stat=value;stat=value}</c>. Null: it is the game's own.
