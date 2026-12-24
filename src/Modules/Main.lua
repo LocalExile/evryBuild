@@ -153,7 +153,7 @@ function main:Init()
 			if (a == "modded") ~= (b == "modded") then return b == "modded" end
 			return a < b
 		end)
-		for _, type in pairsYield(types) do
+		for _, type in ipairsYield(types) do
 			for _, raw in pairsSortByKey(data.uniques[type]) do
 				-- A value a server's mod gave can be one no item can have.
 				local ok, newItem = pcall(function() return new("Item"):Item(raw, "UNIQUE", true) end)

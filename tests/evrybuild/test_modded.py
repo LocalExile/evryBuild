@@ -713,6 +713,66 @@ def child(script=SCRIPT):
     lua.run("io.stdout:setvbuf('line')\n" + script)
 
 
+# What only a changed tree, skill or unique can have.
+def skill(stat): return {'cast': 1000, 'stats': {':requires': 1, 'x': stat}}
+EDGES = {'format': 1, 'changed': {
+    'skills': {'TestUnmarked': skill(50), 'TestMixed': skill(1000), 'TestStill': skill(20)},
+    'passives': {'start': {'skill': 54447, 'name': 'WITCH', 'stats': [], 'icon': '', 'links': [WILDWOOD, 57264]}, # without a place, as one that was taken out
+        'cluster_notable': {'skill': 45128, 'name': 'Fanned', 'stats': [['base_maximum_life', 70]], 'icon': '', 'links': [], 'at': [-13000, -13000, 0, 0]}},
+    'uniques': {f'Twin{n}': {'name': 'Twin Band', 'base': base, 'implicits': [], 'mods': [stat_mod('base_maximum_life', n, n)]} for n, base in ((1, 'Iron Ring'), (2, 'Iron Ring'), (3, 'Coral Ring'))},
+    'uniqueLevels': {'Twin': {'name': 'Twin Band', 'base': 'Iron Ring', 'level': 44}}}, 'removed': {}, 'grants': {}}
+EDGES_SCRIPT = r"""
+dofile("HeadlessWrapper.lua")
+local result = { error = moddedData.error, skills = { }, levels = { } }
+newBuild()
+local tree = build.spec.tree
+local patch = moddedData.PatchTree
+moddedData.PatchTree = function(self, read)
+	patch(self, read)
+	table.insert(read.nodes[54447].out, "99999"); table.insert(read.nodes[54447]["in"], "99998")
+end
+local ok, linked = pcall(function() return new("PassiveTree"):PassiveTree(moddedData.version) end)
+moddedData.PatchTree = patch
+result.start = { tree.nodes[54447].type, ok or tostring(linked), ok and isValueInArray(linked.nodes[54447].linkedId, 99999) == nil and isValueInArray(linked.nodes[54447].linkedId, 99998) == nil, ok and #linked.nodes[54447].linkedId > 0 }
+local form, node = tree.clusterNodeMap["Fan the Flames"], tree.nodes[45128]
+result.form = { form.name, form.isNotable == true, node.name, node.isNotable == true, form.sd[1], form.sd ~= node.sd, form.modList ~= node.modList, form.modKey == node.modKey }
+for _, raw in ipairs(data.uniques.modded) do if raw:find("Twin Band", 1, true) then table.insert(result.levels, { raw:match("%+(%d+) to maximum Life"), raw:match("LevelReq: (%d+)") or "" }) end end
+table.sort(result.levels, function(a, b) return a[1] < b[1] end)
+local fake = { skills = {
+	TestUnmarked = { id = "TestUnmarked", stats = { "x", "x" }, levels = { { 3, 4, levelRequirement = 1 } } },
+	TestMixed = { id = "TestMixed", stats = { "x", "x" }, levels = { { 0.5, 5, levelRequirement = 1, statInterpolation = { 3, 1 } } } },
+	TestStill = { id = "TestStill", stats = { "x" }, baseEffectiveness = 0, levels = { { 0.5, levelRequirement = 1, statInterpolation = { 3 } } } } } }
+moddedData:PatchSkills(fake)
+moddedData:UseVersion(moddedData.version)
+for id, one in pairs(fake.skills) do result.skills[id] = calcLib.buildSkillInstanceStats({ level = 1, quality = 0 }, one).x end
+result.grows = fake.skills.TestMixed.levels[1].statInterpolation
+moddedData:PatchSkills(data)
+result.hash = moddedData.Lines({ { "mod_granted_passive_hash", -100, 100 } })[1]
+result.durations = { }
+for _, name in ipairs({ "Flamethrower Trap", "Flamethrower Trap of Stability", "Spark", "Blight", "Storm Brand", "Earthquake of Amplification" }) do
+	for part = 1, 2 do
+		newBuild(); build.skillsTab:PasteSocketGroup("Slot: Body Armour\n"..name.." 20/0  1\n"); build.mainSocketGroup = 1
+		local gem = build.skillsTab.socketGroupList[1].gemList[1]
+		if gem.gemData then
+			gem.skillPart = part
+			build.configTab.modList:NewMod("Duration", "BASE", -1000, "Test")
+			local ok, err = pcall(function() build.buildFlag = true; runCallback("OnFrame"); build.calcsTab:BuildOutput() end)
+			result.durations[name..part] = ok and build.calcsTab.mainOutput.Duration or tostring(err)
+		end
+	end
+end
+build.calcsTab.mainEnv.modDB:NewMod("OmniscienceRequirements", "FLAG", true, "Test")
+local tooltip = new("Tooltip"):Tooltip()
+build:AddRequirementsToTooltip(tooltip, 1, 100, 0, 0)
+result.omni = ""
+for _, line in ipairs(tooltip.lines) do result.omni = result.omni..tostring(line.text) end
+local order = { }
+for i, value in ipairsYield({ "a", "b", "c" }) do order[i] = value end
+result.order = table.concat(order)
+io.stdout:write("\nRESULT ", require("dkjson").encode(result), "\n")
+""".replace('WILDWOOD', str(WILDWOOD))
+
+
 def program(snapshot, script=SCRIPT):
     with tempfile.TemporaryDirectory(prefix='evrybuild-modded-') as directory:
         path = Path(directory) / 'modded.json'
@@ -736,9 +796,10 @@ class Modded(unittest.TestCase):
             watched = pool.submit(program, '{"format":', WATCHED)
             high = {**UNUSUAL, 'changed': {**UNUSUAL['changed'], 'skills': unusual(150, 1000, 150, 1)}}
             unusual_values = [pool.submit(program, json.dumps(values), UNUSUAL_SCRIPT) for values in (UNUSUAL, high)]
-            cls.modded, cls.none, cls.empty, cls.broken, cls.newer, cls.unmarked, cls.listed = pool.map(program,
-                (json.dumps(SNAPSHOT), None, empty, '{"format":', newer, json.dumps({**SNAPSHOT, 'format': None}), '{"format":1,"changed":[]}'))
-            cls.sprites, cls.watched = sprites.result(), watched.result()
+            edges = pool.submit(program, json.dumps(EDGES), EDGES_SCRIPT)
+            cls.modded, cls.none, cls.empty, cls.broken, cls.newer, cls.unmarked, cls.listed, cls.filled = pool.map(program,
+                (json.dumps(SNAPSHOT), None, empty, '{"format":', newer, json.dumps({**SNAPSHOT, 'format': None}), '{"format":1,"changed":[]}', '{"format":1,"changed":[1]}'))
+            cls.sprites, cls.watched, cls.edges = sprites.result(), watched.result(), edges.result()
             cls.unusual, cls.high = (values.result() for values in unusual_values)
 
     def test_the_modded_version_is_the_default(self):
@@ -821,6 +882,32 @@ class Modded(unittest.TestCase):
         self.assertTrue(self.unusual['tooltip'])
         self.assertEqual([True], self.unusual['requirements'])
         self.assertEqual(True, self.unusual['timeless'][0], self.unusual['timeless'])
+
+    def test_a_class_start_linked_to_a_passive_that_is_not_loaded(self):
+        self.assertNotIn('error', self.edges)
+        self.assertEqual(['ClassStart', True, True, True], self.edges['start'])
+
+    def test_a_cluster_jewels_notable_has_its_own_tables(self):
+        self.assertEqual(['Fan the Flames', True, 'Fanned', False, '+70 to maximum Life', True, True, True], self.edges['form'])
+
+    def test_every_unique_of_the_name_and_base_gets_the_level(self):
+        self.assertEqual([['1', '44'], ['2', '44'], ['3', '']], self.edges['levels'])
+
+    def test_stats_that_are_there_twice_or_do_not_grow(self):
+        self.assertEqual({'TestUnmarked': 50, 'TestMixed': 1000, 'TestStill': 20}, self.edges['skills'])
+        self.assertEqual([1, 3], self.edges['grows'])
+
+    def test_the_ends_of_a_passives_number_are_read_apart(self):
+        self.assertIn('65436', self.edges['hash'])
+        self.assertNotIn('65636', self.edges['hash'])
+
+    def test_a_duration_that_flat_modifiers_take_away(self):
+        self.assertEqual(12, len(self.edges['durations']), self.edges['durations'])
+        for name, duration in self.edges['durations'].items(): self.assertEqual(0, duration, name)
+
+    def test_requirements_that_no_omniscience_can_satisfy(self):
+        self.assertNotRegex(self.edges['omni'], r'inf|nan|Omni')
+        self.assertEqual('abc', self.edges['order'])
 
     def test_a_class_that_is_a_bloodline_is_told(self):
         self.assertIn('Oshabi', self.modded['bloodline'])
@@ -1051,7 +1138,7 @@ class Modded(unittest.TestCase):
         self.assertEqual(self.none, self.empty)
 
     def test_a_file_that_cannot_be_read_is_told_and_ignored(self):
-        for result in (self.broken, self.newer, self.unmarked, self.listed):
+        for result in (self.broken, self.newer, self.unmarked, self.listed, self.filled):
             self.assertTrue(result.pop('error'))
             self.assertEqual(self.none, result)
 

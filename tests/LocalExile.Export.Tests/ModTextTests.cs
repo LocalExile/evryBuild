@@ -55,6 +55,8 @@ public sealed class ModTextTests : IDisposable
             Row(15, "Radius", 3, 1, (5, 40, 50), (4, 800, 800)),
             Row(16, "Twins", 3, 1, (4, -9, -9), (5, -9, -9)),
             Row(17, "Echo", 3, 1, (5, 7, 7)),
+            Row(18, "Pair", 3, 1, (4, 800, 800), (5, 7, 7)),
+            Row(19, "OldLeech", 3, 1, (3, 10, 10)),
         }));
         mods = new ModCatalog(folder);
     }
@@ -78,6 +80,8 @@ public sealed class ModTextTests : IDisposable
         ["Radius"] = ["(40-50)% of Passives in Radius"],
         ["Twins"] = ["Nearby Enemies have -9% to Resistance"],
         ["Echo"] = ["Supported by Level 3 Echo"],
+        ["Pair"] = ["Radius of 40, Level 3 Pair"],
+        ["OldLeech"] = ["2% of Old Damage Leeched"],
         ["Named"] = ["With 40 Intelligence, 5 Spectres follow"],
         ["FixedLife"] = ["+1000 to total Life"],
         ["FlaskImmunity"] = ["Grants Immunity to Bleeding for (6-8) seconds if used while Bleeding", "Grants Immunity to Corrupted Blood for (6-8) seconds if used while affected by Corrupted Blood"],
@@ -140,6 +144,61 @@ public sealed class ModTextTests : IDisposable
         var own = new ItemCatalog(folder, ModdedMods.Load(folder)).WithServerValues(Assert.Single(Resolve(Ring, Rare, line)), out _, out bool unshown);
         Assert.Equal(values, own.Mod.Values);
         Assert.Equal(told, unshown);
+    }
+
+    ModText.Found OnTheServer(string id, int hash, string stats, string line)
+    {
+        string data = Directory.CreateDirectory(Path.Combine(folder, "mods", "evrybuildsync")).FullName;
+        File.WriteAllText(Path.Combine(data, "modded.json"),
+            """{"format":1,"changed":{"modifiers":{"ID":{"hash":HASH,"name":"","domain":1,"type":3,"level":1,"group":"","stats":[STATS]}}}}"""
+                .Replace("ID", id).Replace("HASH", hash.ToString()).Replace("STATS", stats));
+        return new ItemCatalog(folder, ModdedMods.Load(folder)).WithServerValues(Assert.Single(Resolve(Ring, Rare, line)), out _, out _);
+    }
+
+    [Theory]
+    [InlineData("Radius of 40, Level 5 Pair", true)] // of another number than what the server changed
+    [InlineData("Radius of 50, Level 3 Pair", false)] // 1000 for 800
+    [InlineData("Radius of 50, Level 5 Pair", true)]
+    public void A_number_the_servers_value_does_not_explain_stays_lost(string line, bool lost)
+    {
+        var own = OnTheServer("Pair", 118, "[\"recovery\",1000],[\"life\",7]", line);
+        Assert.Equal([1000, 7], own.Mod.Values);
+        Assert.Equal(lost, own.Lost);
+    }
+
+    [Theory]
+    [InlineData("[\"life\",7]")]
+    [InlineData("[\"life\",9]")]
+    public void A_modifier_has_the_number_it_has_on_the_server(string stats) =>
+        Assert.Equal((ushort)200, OnTheServer("Echo", 200, stats, "Supported by Level 3 Echo").Mod.Hash);
+
+    [Fact]
+    public void A_number_too_large_to_save_is_not_taken()
+    {
+        var found = Assert.Single(Resolve(Ring, Rare, "Gain Soul Eater for 99999999999 seconds"));
+        Assert.Equal([20000], found.Mod.Values);
+        Assert.True(found.Lost);
+        Assert.Empty(Resolve(Ring, Rare, "+99999999999 to Life"));
+        Assert.Empty(Resolve(Ring, Rare, "99999999999% of Damage Leeched as Life"));
+    }
+
+    [Fact]
+    public void The_games_number_in_fifths_is_read()
+    {
+        var found = Assert.Single(Resolve(Ring, Rare, "2% of Old Damage Leeched"));
+        Assert.Equal([10], found.Mod.Values);
+        Assert.Empty(found.Untold);
+    }
+
+    [Theory]
+    [InlineData(106)] // the explicit modifier itself
+    [InlineData(105)] // read as the implicit one, in an explicit line
+    [InlineData(111)] // neither
+    public void An_implicit_does_not_take_the_roll_of_an_explicit_modifier(int hash)
+    {
+        var parsed = Rare with { Rarity = ItemRarity.Unique, Mods = [new(ModSection.Explicit, (ushort)hash, [44])] };
+        var item = ItemSend.Completed(parsed, Ring, new("Fixture", Ring.Id, ["PrefixLife"], Implicits: ["UniqueLife"]), mods, []);
+        Assert.Equal([(105, 50), (106, 44)], item.Mods.Select(m => ((int)m.Hash, m.Values[0])));
     }
 
     [Theory]

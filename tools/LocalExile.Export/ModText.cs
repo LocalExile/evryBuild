@@ -14,10 +14,19 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
     internal sealed record Line(ModSection Section, string Text);
 
     /// <summary>A modifier for these indices of the given lines. OutsideRoll: a value beyond the native roll, which
-    /// catalysts and magnitude modifiers can cause; the value is kept. Lost: a number that says nothing about the stats.
+    /// catalysts and magnitude modifiers can cause; the value is kept. Astray: numbers
+    /// that say nothing about the stats, with the game's in their place.
     /// Untold: the stats that no number says anything about; they have the game's value.
     /// Unread: the text has a fixed number that no stat took.</summary>
-    internal sealed record Found(ItemMod Mod, IReadOnlyList<int> Lines, bool OutsideRoll, bool Lost, IReadOnlyList<int> Untold, bool Unread);
+    internal sealed record Found(ItemMod Mod, IReadOnlyList<int> Lines, bool OutsideRoll,
+        IReadOnlyList<(double Now, double Was)> Astray, IReadOnlyList<int> Untold, bool Unread)
+    {
+        public bool Lost => Astray.Count > 0;
+    }
+
+    /// <summary>What a text says of a modifier. Precision: how far each value can be from what the server saves, as the text
+    /// can show a stat in larger units.</summary>
+    internal sealed record Reading(IReadOnlyList<int> Values, IReadOnlyList<double> Precision, IReadOnlyList<int> Untold, IReadOnlyList<int> Lines);
 
     sealed record Entry(string Id, string[] Lines);
     sealed record Token(double Low, double High)
@@ -25,7 +34,7 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         public bool Holds(double value) => value >= Math.Min(Low, High) - 1e-6 && value <= Math.Max(Low, High) + 1e-6;
         public double Distance(double value) => Math.Max(0, Math.Max(Math.Min(Low, High) - value, value - Math.Max(Low, High)));
     }
-    sealed record Candidate(Entry Entry, ModCatalog.Mod Mod, ModSection Section, int[] Lines, int[] Values, bool Outside, double Distance, bool Lost, int[] Untold, bool Unread);
+    sealed record Candidate(Entry Entry, ModCatalog.Mod Mod, ModSection Section, int[] Lines, int[] Values, bool Outside, double Distance, (double, double)[] Astray, int[] Untold, bool Unread, double[] Precision);
 
     static readonly Regex Number = new(@"([+-]?)\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)|[+-]?\d+(?:\.\d+)?", RegexOptions.CultureInvariant);
     static readonly Lazy<ModText> Bundled = new(() =>
@@ -81,10 +90,15 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         {
             if (candidate.Lines.Any(used.Contains)) continue;
             used.UnionWith(candidate.Lines);
-            result.Add(new(new(candidate.Section, candidate.Mod.Hash, candidate.Values), candidate.Lines, candidate.Outside, candidate.Lost, candidate.Untold, candidate.Unread));
+            result.Add(new(new(candidate.Section, candidate.Mod.Hash, candidate.Values), candidate.Lines, candidate.Outside, candidate.Astray, candidate.Untold, candidate.Unread));
         }
         return result;
     }
+
+    /// <summary>What these lines say of one of the game's modifiers, or null when they don't have it.</summary>
+    public Reading? Read(ModCatalog.Mod mod, ModSection section, IReadOnlyList<Line> lines) =>
+        entries.TryGetValue(mod.Id, out var texts) && Match(new(mod.Id, texts), mod, section, lines) is { } found
+            ? new(found.Values, found.Precision, found.Untold, found.Lines) : null;
 
     // A modifier's Domain says which items it belongs to; 9 is the crafting bench's. Wording alone can repeat across them.
     static int DomainFit(ModCatalog.Mod mod, ItemCatalog.BaseType type) => mod.Domain == type.ModDomain ? 2 : mod.Domain == 9 ? 1 : 0;
@@ -118,19 +132,23 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         var tokens = entry.Lines.SelectMany(Tokens).ToArray();
         var numbers = chosen.SelectMany(i => Values(lines[i].Text)).ToArray();
         if (tokens.Length != numbers.Length) return null;
-        return StatValues(mod, tokens, numbers) is var (values, lost, untold, unread) ? new(entry, mod, section, [.. chosen], values,
+        return StatValues(mod, tokens, numbers) is var (values, astray, untold, unread, precision) ? new(entry, mod, section, [.. chosen], values,
             Enumerable.Range(0, tokens.Length).Any(i => !tokens[i].Holds(numbers[i])),
-            Enumerable.Range(0, tokens.Length).Sum(i => tokens[i].Distance(numbers[i])), lost, untold, unread) : null;
+            Enumerable.Range(0, tokens.Length).Sum(i => tokens[i].Distance(numbers[i])), astray, untold, unread, precision) : null;
     }
 
     // Tenths, hundredths, per minute for per second, milliseconds, and the leech of old uniques.
-    static readonly double[] Units = [10, 60, 100, 500, 1000];
+    static readonly double[] Units = [5, 10, 60, 100, 500, 1000];
 
-    static (int[] Values, bool Lost, int[] Untold, bool Unread)? StatValues(ModCatalog.Mod mod, Token[] tokens, double[] numbers)
+    static (int[] Values, (double, double)[] Astray, int[] Untold, bool Unread, double[] Precision)? StatValues(ModCatalog.Mod mod, Token[] tokens, double[] numbers)
     {
         var free = Enumerable.Range(0, tokens.Length).ToList();
         var values = new int?[mod.Stats.Count];
-        static int Whole(double value) => checked((int)Math.Round(value, MidpointRounding.AwayFromZero));
+        var precision = new double[mod.Stats.Count];
+        // Null: more than an item can save.
+        static int? Whole(double value) => Math.Round(value, MidpointRounding.AwayFromZero) is >= int.MinValue and <= int.MaxValue and var whole ? (int)whole : null;
+        // Texts have one decimal or more in larger units.
+        static double Within(double scale) => Math.Abs(scale) > 1 + 1e-6 ? Math.Abs(scale) * 0.0501 : 0;
         // A displayed range equal to the stat's, or its negative ("reduced" shows a negative stat as a positive number).
         for (int s = 0; s < values.Length; s++)
         {
@@ -140,7 +158,8 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
             {
                 int token = free.FirstOrDefault(i => tokens[i].Low != tokens[i].High && Same(tokens[i], stat, sign), -1);
                 if (token < 0) continue;
-                values[s] = Whole(sign * numbers[token]); free.Remove(token);
+                if (Whole(sign * numbers[token]) is not { } value) return null;
+                values[s] = value; free.Remove(token);
                 break;
             }
         }
@@ -152,7 +171,9 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
             int token = free.FirstOrDefault(i => tokens[i].Low != tokens[i].High, -1);
             if (token < 0) return null;
             double share = (numbers[token] - tokens[token].Low) / (tokens[token].High - tokens[token].Low);
-            values[s] = Whole(stat.Min + (stat.Max - stat.Min) * share); free.Remove(token);
+            if (Whole(stat.Min + (stat.Max - (double)stat.Min) * share) is not { } value) return null;
+            values[s] = value; free.Remove(token);
+            precision[s] = Within((stat.Max - (double)stat.Min) / (tokens[token].High - tokens[token].Low));
         }
         // A fixed number that is not the game's: a catalyst or a server's mod raised it.
         for (int s = 0; s < values.Length; s++)
@@ -163,7 +184,8 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
             {
                 int token = free.FirstOrDefault(i => tokens[i].Low == tokens[i].High && Math.Abs(sign * tokens[i].Low - stat.Min) < 1e-6, -1);
                 if (token < 0) continue;
-                values[s] = Whole(sign * numbers[token]); free.Remove(token);
+                if (Whole(sign * numbers[token]) is not { } value) return null;
+                values[s] = value; free.Remove(token);
                 break;
             }
         }
@@ -173,16 +195,17 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         int[] left = [.. Enumerable.Range(0, values.Length).Where(s => values[s] is null && mod.Stats[s].Min != 0)];
         if (changed is [var last] && left is [var only] && tokens[last].Low != 0)
         {
-            int value = Whole(mod.Stats[only].Min * numbers[last] / tokens[last].Low);
             // The same as before: the number is of something else, or too close to tell.
-            if (value != mod.Stats[only].Min) { values[only] = value; free.Remove(last); }
+            if (Whole(mod.Stats[only].Min * numbers[last] / tokens[last].Low) is { } value && value != mod.Stats[only].Min)
+            { values[only] = value; free.Remove(last); precision[only] = Within(mod.Stats[only].Min / tokens[last].Low); }
         }
         // Or still the game's number, in other units: 1.6% for a leech of 160.
         else if (left is [var same] && free.Where(i => tokens[i].Low == tokens[i].High).ToArray() is [var number] && !Changed(number) && tokens[number].Low != 0
             && Units.Any(unit => Math.Abs(Math.Abs(mod.Stats[same].Min / tokens[number].Low) - unit) < 1e-6)) { values[same] = mod.Stats[same].Min; free.Remove(number); }
         int[] untold = [.. Enumerable.Range(0, values.Length).Where(s => values[s] is null)];
         foreach (int s in untold) values[s] = mod.Stats[s].Min;
-        return ([.. values.Select(v => v!.Value)], free.Any(i => tokens[i].Low == tokens[i].High && Changed(i)), untold, free.Any(i => tokens[i].Low == tokens[i].High));
+        return ([.. values.Select(v => v!.Value)], [.. free.Where(i => tokens[i].Low == tokens[i].High && Changed(i)).Select(i => (numbers[i], tokens[i].Low))], untold,
+            free.Any(i => tokens[i].Low == tokens[i].High), precision);
     }
 
     /// <summary>

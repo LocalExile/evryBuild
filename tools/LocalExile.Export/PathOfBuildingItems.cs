@@ -226,7 +226,8 @@ static class PathOfBuildingItems
             // The longest name in it, of the server or the game; of the same one the server's.
             var named = ordinary.SelectMany(t => new[] { (Type: t, t.Name, Own: true), (Type: t, Name: t.GameName ?? "", Own: false) })
                 .Where(n => n.Name.Length > 0 && $" {baseName} ".Contains($" {n.Name} ", StringComparison.OrdinalIgnoreCase)).ToArray();
-            named = named.Where(n => n.Name.Length == named.Max(o => o.Name.Length)).ToArray();
+            int longest = named.Select(n => n.Name.Length).DefaultIfEmpty().Max();
+            named = named.Where(n => n.Name.Length == longest).ToArray();
             bases = named.Where(n => n.Own || !named.Any(o => o.Own)).Select(n => n.Type).ToArray();
         }
         if (bases.Length == 0)
@@ -375,17 +376,13 @@ static class PathOfBuildingItems
             rawMods.Add(new(line, section, tags.Contains("fractured"), tags.Contains("crafted"),
                 tags.Contains("prefix") || tags.Contains("suffix"), lineRange, HasInlineRange: rangeValues.Length > 0, Chosen: chosen));
         }
-        // The text is of when the item was crafted, which can be before the server's mods changed.
-        var shown = rawMods.Where(m => m.Derived).SelectMany(m => ModText.Numbers(m.Text)).Select(Math.Abs).ToHashSet();
-        foreach (var (id, values) in changedAffixes)
-            if (values.Any(v => Math.Abs((long)v) > 1 && !shown.Contains(Math.Abs((double)v))))
-                warnings.Add($"{type.Name}: '{id}' has the server's values ({string.Join(", ", values)}), which the item's text doesn't show.");
         if (implicitLines > 0) throw new ArgumentException("the Implicits count exceeds the modifier lines");
         var mods = new List<(ItemMod Mod, bool Fractured)>(directMods);
         // With a server's mods, evryBuild can have other numbers than the data folder: the mods changed since, or it is another server's.
         bool omittedModifiers = modded || catalog.Modded is { ChangesItems: true };
         var unresolved = new List<(ParsedMod Line, string Reason)>();
         var translated = new List<(ParsedMod Line, ItemMod Mod)>();
+        var affixLines = new List<ModText.Line>();
         // Of these the server's catalogue doesn't have the player's choice, so a line that is left out stays left out.
         bool choices = variantGroups.Count > 0 || item.Rarity == ItemRarity.Unique && catalog.Modded?.Changed(title!, type)?.Choices == true;
         // An imported item has no marks that say which lines were chosen: then each of them can be.
@@ -411,10 +408,15 @@ static class PathOfBuildingItems
                 roll = rawMod.Range;
             }
             var line = rawMod with { Text = Ranges.Replace(rawMod.Text, m => Rolled(m.Groups[1].Value, m.Groups[2].Value, roll)) };
-            if (line.Derived && (directMods.Count > 0 || removedAffix)) continue; // These lines are generated from the exact Prefix/Suffix ids.
+            // These lines are generated from the exact Prefix/Suffix ids.
+            if (line.Derived && (directMods.Count > 0 || removedAffix)) { affixLines.Add(new(line.Section, line.Text)); continue; }
             try { translated.Add((line, ResolveMod(line, type, item, catalog, warnings))); }
             catch (PathOfBuildingUnsupportedException e) { unresolved.Add((line, e.Message)); }
         }
+        // The text is of when the item was crafted, which can be before the server's mods changed.
+        foreach (var (id, values) in changedAffixes)
+            if (!Shows(affixLines, id, values, [.. directMods.Select(m => m.Mod)], catalog))
+                warnings.Add($"{type.Name}: '{id}' has the server's values ({string.Join(", ", values)}), which the item's text doesn't show.");
         if (unresolved.Count > 0)
         {
             // Translated lines are offered too: one of them can be a line of a hybrid whose other lines are unresolved.
@@ -600,6 +602,25 @@ static class PathOfBuildingItems
 
     // How evryBuild shows a modifier no text describes. Its values are not in the line.
     static readonly Regex OwnEffect = new(@"^Has an effect of its own \((.+)\)$", RegexOptions.CultureInvariant);
+
+    /// <summary>Whether the lines of an item's affixes have these values of one of them. A line that several affixes have shows their sum.</summary>
+    static bool Shows(List<ModText.Line> lines, string id, IReadOnlyList<int> values, ItemMod[] affixes, ItemCatalog catalog)
+    {
+        if (catalog.Mods.ById(id) is { } own && catalog.GameMods.ById(id) is { } game && catalog.Modded?.Keeps(game) == true && own.Stats.Count == game.Stats.Count
+            && ModText.Embedded.Read(game, ModSection.Explicit, lines) is { } text)
+        {
+            var numbers = text.Lines.SelectMany(i => ModText.Numbers(lines[i].Text)).Select(Math.Abs).ToHashSet();
+            return Enumerable.Range(0, values.Count).All(i =>
+            {
+                if (text.Untold.Contains(i)) return Math.Abs((long)values[i]) <= 1 || own.Stats[i] == game.Stats[i] || numbers.Contains(Math.Abs((double)values[i]));
+                long sum = affixes.Sum(m => catalog.Mods.ByHash(m.Hash) is { } other ? other.Stats.Zip(m.Values).Where(v => v.First.Id == own.Stats[i].Id).Sum(v => (long)v.Second) : 0);
+                return Math.Min(Math.Abs(text.Values[i] - (long)values[i]), Math.Abs(text.Values[i] - sum)) <= text.Precision[i];
+            });
+        }
+        // The game's text doesn't have it: all there is to go by is the numbers.
+        var shown = lines.SelectMany(l => ModText.Numbers(l.Text)).Select(Math.Abs).ToHashSet();
+        return values.All(v => Math.Abs((long)v) <= 1 || shown.Contains(Math.Abs((double)v)));
+    }
 
     static ItemMod ResolveMod(ParsedMod line, ItemCatalog.BaseType type, Item item, ItemCatalog catalog, List<string> warnings)
     {

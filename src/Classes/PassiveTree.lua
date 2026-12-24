@@ -619,7 +619,11 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 		if node.clusterForm then
 			local form = copyTable(node, true)
 			form.__index, form.linkedId, form.g, form.group, form.x, form.y = form, { }, nil, nil, nil, nil
-			form.dn, form.type = node.clusterForm.name, node.clusterForm.type
+			form.out, form["in"], form.power = { }, { }, nil
+			form.dn, form.name, form.type = node.clusterForm.name, node.clusterForm.name, node.clusterForm.type
+			form.isNotable, form.isKeystone, form.isMastery, form.isJewelSocket = form.type == "Notable" or nil, form.type == "Keystone" or nil, nil, nil
+			form.sd, form.stats = copyTable(node.sd), copyTable(node.stats)
+			self:ProcessStats(form)
 			self.clusterNodeMap[form.dn] = form
 		end
 	end
@@ -642,7 +646,7 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 				otherId = tonumber(otherId)
 			end
 			local other = nodeMap[otherId]
-			t_insert(node.linkedId, otherId)
+			if other then t_insert(node.linkedId, otherId) end
 			if other and node.type ~= "ClassStart" and other.type ~= "ClassStart"
 				and node.type ~= "Mastery" and other.type ~= "Mastery"
 				and node.ascendancyName == other.ascendancyName
@@ -659,7 +663,7 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 			if type(otherId) == "string" then
 				otherId = tonumber(otherId)
 			end
-			t_insert(node.linkedId, otherId)
+			if nodeMap[otherId] then t_insert(node.linkedId, otherId) end
 		end
 	end
 

@@ -2167,7 +2167,7 @@ do
 					highestAttribute = stat
 				end
 			end
-			local omni = math.floor(highestAttribute * (100/omniSatisfy))
+			local omni = omniSatisfy > 0 and math.floor(highestAttribute * (100/omniSatisfy)) or 0
 			local has = self.calcsTab.mainOutput.Omni or 0
 			if omni and (omni > 0 or omni > has) then
 				t_insert(req, s_format("%s%d ^x7F7F7FOmni", main:StatColor(omni, 0, has), omni))

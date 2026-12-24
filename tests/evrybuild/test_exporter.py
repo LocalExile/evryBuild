@@ -311,6 +311,26 @@ class ItemSendTests(ExportBase):
         self.assertTrue(self.send('item-send',name='Gone',item=item,previewKey=preview['previewKey'])['ok'])
         self.assertEqual([],self.saved('Gone')['Inventories']['0'][-1]['Item']['Mods'])
 
+    def test_what_an_affix_shows_is_compared_in_its_own_line_and_units(self):
+        def mod(id,hash16,type,stat,low,high): return dict(Id=id,HASH16=hash16,Name='',Domain=1,GenerationType=type,Level=1,Families=[],SpawnWeight_TagsKeys=[],SpawnWeight_Values=[],
+            GenerationWeight_TagsKeys=[],GenerationWeight_Values=[],IsEssenceOnlyModifier=False,**{f'StatsKey{i}':stat if i==1 else None for i in range(1,9)},
+            **{f'Stat{i}{end}':value if i==1 else 0 for i in range(1,9) for end,value in (('Min',low),('Max',high))})
+        self.table('Stats',[{'Id':id,'IsLocal':False} for id in ('base_maximum_life','base_maximum_mana','base_life_regeneration_rate_per_minute')])
+        self.table('Mods',[mod('IncreasedLife1',77,1,0,10,24),mod('IncreasedMana1',78,1,1,15,19),mod('LifeRegeneration1',79,2,2,60,120),mod('IncreasedLife2',80,1,0,25,39)])
+        folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
+        def told(id,type,stat,low,high,affixes,lines):
+            (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{'modifiers':{id:{'hash':90,'name':'','domain':1,'type':type,'level':1,'group':'','stats':[[stat,low,high]]}}}}))
+            reply=self.send(item='Rarity: MAGIC\nIron Ring\nCrafted: true\n'+affixes+'\nImplicits: 0\n'+lines); self.assertTrue(reply['ok'],reply)
+            return any("the server's values" in w for w in reply['warnings'])
+        life=('IncreasedLife1',1,'base_maximum_life',200,210,'Prefix: {range:0.5}IncreasedLife1')
+        self.assertFalse(told(*life,'{prefix}{range:0.5}+(200-210) to maximum Life')); self.assertTrue(told(*life,'{prefix}{range:0.5}+(10-24) to maximum Life'))
+        # Life each second for what the server saves for each minute.
+        regeneration=('LifeRegeneration1',2,'base_life_regeneration_rate_per_minute',1200,1200,'Suffix: {range:0.5}LifeRegeneration1')
+        self.assertFalse(told(*regeneration,'{suffix}Regenerate 20 Life per second')); self.assertTrue(told(*regeneration,'{suffix}Regenerate 1.5 Life per second'))
+        # Another affix with the server's number, and two affixes in one line.
+        self.assertTrue(told('IncreasedLife1',1,'base_maximum_life',17,17,'Prefix: {range:0.5}IncreasedLife1\nPrefix: {range:0.5}IncreasedMana1','{prefix}+12 to maximum Life\n{prefix}+17 to maximum Mana'))
+        self.assertFalse(told('IncreasedLife1',1,'base_maximum_life',200,210,'Prefix: {range:0.5}IncreasedLife1\nPrefix: {range:0.5}IncreasedLife2','{prefix}+237 to maximum Life'))
+
     def test_a_crafted_affix_that_became_another_kind_is_kept_and_told(self):
         def stats(low,high): return {**{f'StatsKey{i}':0 if i==1 else None for i in range(1,9)},**{f'Stat{i}{end}':value if i==1 else 0 for i in range(1,9) for end,value in (('Min',low),('Max',high))}}
         self.table('Stats',[{'Id':'base_maximum_life','IsLocal':False}])

@@ -114,26 +114,39 @@ static class ItemSend
     {
         HashSet<string> Stats(ModCatalog.Mod mod) => [.. mod.Stats.Select(s => s.Id)];
         var parsed = item.Mods.ToList(); int filled = 0;
-        ItemMod Resolve(ModCatalog.Mod mod, ModSection section)
+        (ModCatalog.Mod Mod, ModSection Section)[] wanted = [
+            .. (unique.Implicits is not null ? unique.Implicits.Select(mods.ById).OfType<ModCatalog.Mod>() : type.Implicits ?? []).Select(m => (m, ModSection.Implicit)),
+            .. unique.Mods.Select(mods.ById).OfType<ModCatalog.Mod>().Select(m => (m, ModSection.Explicit))];
+        // The best fits of all come first, so that an implicit doesn't take the roll of an explicit modifier with the same stats.
+        // The text says which of the two a line is; which modifier it is was only worked out from its stats.
+        var matches = new ItemMod?[wanted.Length];
+        for (int fit = 0; fit < 4; fit++)
+            for (int i = 0; i < wanted.Length; i++)
+            {
+                var (mod, section) = wanted[i];
+                if (matches[i] is not null) continue;
+                matches[i] = parsed.FirstOrDefault(m => (m.Section == section ? 0 : 2) + (m.Hash == mod.Hash ? 0 : 1) == fit
+                    && mods.ByHash(m.Hash) is { } native && Stats(native).SetEquals(Stats(mod)));
+                if (matches[i] is { } taken) parsed.Remove(taken);
+            }
+        ItemMod Resolve(int i)
         {
-            var match = parsed.OrderBy(m => m.Hash == mod.Hash ? 0 : m.Section == section ? 1 : 2).FirstOrDefault(m => mods.ByHash(m.Hash) is { } native && Stats(native).SetEquals(Stats(mod)));
+            var (mod, section) = wanted[i];
+            var match = matches[i];
             if (match is null) { filled++; return new(section, mod.Hash, [.. mod.Stats.Select(s => unique.Tops?.TryGetValue((mod.Id, s.Id), out int top) == true ? top : s.Max)]); }
-            parsed.Remove(match);
             // Also those that have a stat twice.
             if (mods.ByHash(match.Hash)!.Stats.Select(s => s.Id).SequenceEqual(mod.Stats.Select(s => s.Id))) return new(section, mod.Hash, match.Values);
             var values = mods.ByHash(match.Hash)!.Stats.Select((s, i) => (s.Id, Value: match.Values[i])).DistinctBy(s => s.Id).ToDictionary(s => s.Id, s => s.Value);
             return new(section, mod.Hash, [.. mod.Stats.Select(s => values[s.Id])]);
         }
-        var implicits = (unique.Implicits is not null ? unique.Implicits.Select(mods.ById).OfType<ModCatalog.Mod>() : type.Implicits ?? [])
-            .Select(m => Resolve(m, ModSection.Implicit)).ToList();
-        var explicits = unique.Mods.Select(mods.ById).OfType<ModCatalog.Mod>().Select(m => Resolve(m, ModSection.Explicit)).ToList();
+        var resolved = wanted.Select((_, i) => Resolve(i)).ToList();
         warnings.RemoveAll(w => w.StartsWith("Skipped modifier", StringComparison.Ordinal));
         int unknown = unique.Mods.Concat(unique.Implicits ?? []).Count(id => mods.ById(id) is null);
         if (unknown > 0) warnings.Add($"Skipped modifiers of {unique.Name}: this client's data doesn't have {unknown} of them.");
         if (filled > 0) warnings.Add($"{filled} modifier(s) use the top of their roll from the server's unique catalogue; PoB's text could not identify them.");
         return item with
         {
-            Mods = [.. implicits, .. explicits, .. parsed], Corrupted = item.Corrupted || unique.Corrupted,
+            Mods = [.. resolved, .. parsed], Corrupted = item.Corrupted || unique.Corrupted,
             ItemLevel = item.ItemLevel > 1 ? item.ItemLevel : unique.ItemLevel,
         };
     }

@@ -1528,6 +1528,9 @@ function calcs.offence(env, actor, activeSkill)
 				t_insert(breakdown.Duration, s_format("rounded up to nearest server tick"))
 				t_insert(breakdown.Duration, s_format("= %.3fs", output.Duration))
 			end
+		elseif durationBase <= 0 and (skillData.duration or 0) > 0 and not (activeSkill.minion and skillModList:Flag(skillCfg, activeSkill.minion.type.."PermanentDuration")) then
+			-- A flat modifier took all of it: still a skill with a duration.
+			output.Duration = 0
 		end
 		durationBase = (skillData.durationSecondary or 0) + skillModList:Sum("BASE", skillCfg, "Duration", "SecondaryDuration")
 		if durationBase > 0 then

@@ -558,8 +558,8 @@ function M:PatchTree(tree)
 			-- Those with a place in the bundled tree and none on the server were taken out of it, which is how a mod gives an
 			-- ascendancy other passives. One with no place in either is of a cluster jewel, or not used at all.
 			if not entry.at then
-				-- Cluster jewels need their proxies.
-				if node and node.group and not alone[id] and node.name ~= "Position Proxy" and not inClusterJewel(node) then
+				-- Cluster jewels need their proxies, and characters where they start.
+				if node and node.group and not node.classStartIndex and not alone[id] and node.name ~= "Position Proxy" and not inClusterJewel(node) then
 					removeNode(tree, id)
 					linked[id] = nil
 				elseif node then
@@ -1333,15 +1333,20 @@ function M:PatchUniques(data)
 	end)
 	each("uniqueLevels", function(_, entry)
 		local levelled
-		local function level(raw)
+		local function level(raw, several)
 			local name, base = uniqueHeader(raw)
-			if plain(name) ~= plain(entry.name) or usualBase(baseOf[raw] or base) ~= plain(entry.base) and #(places[plain(name)] or { }) > 1 then return end
+			if plain(name) ~= plain(entry.name) or usualBase(baseOf[raw] or base) ~= plain(entry.base) and (several or #(places[plain(name)] or { }) > 1) then return end
 			levelled = true
-			raw = raw:gsub("\nLevelReq: %d+", ""):gsub("\nRequires Level:? %d+[^\n]*", "")
-			return (raw:gsub("^(%s*[^\n]+\n[^\n]+\n)", "%1LevelReq: "..entry.level.."\n", 1))
+			local own = raw:gsub("\nLevelReq: %d+", ""):gsub("\nRequires Level:? %d+[^\n]*", "")
+			own = own:gsub("^(%s*[^\n]+\n[^\n]+\n)", "%1LevelReq: "..entry.level.."\n", 1)
+			baseOf[own] = baseOf[raw]
+			return own
 		end
 		for _, one in ipairs(places[plain(entry.name)] or { }) do one.list[one.index] = level(one.list[one.index]) or one.list[one.index] end
-		for i, raw in ipairs(added) do if not levelled then added[i] = level(raw) or raw end end
+		-- One can stand beside evryBuild's own, on the base that is meant.
+		local several = levelled and 2 or 0
+		for _, raw in ipairs(added) do if plain((uniqueHeader(raw))) == plain(entry.name) then several = several + 1 end end
+		for i, raw in ipairs(added) do added[i] = level(raw, several > 1) or raw end
 	end)
 	for _, id in ipairs(removed("uniques")) do
 		local name, base = plain(id):match("^(.-)|(.+)$")
@@ -1476,17 +1481,16 @@ local function moddedSkill(skill, entry)
 				for level, numbers in pairs(new.levels) do
 					local now, was = wantedAt(name, level) - fixed, (before[level][name] or 0) - fixed
 					if now ~= was then
-						local interpolation = numbers.statInterpolation and numbers.statInterpolation[i]
-						local total = interpolation == 3 and numbers[i] or 0
-						for _, other in ipairs(others[name] or { }) do total = total + (numbers.statInterpolation[other] == 3 and numbers[other] or 0) end
-						for _, other in ipairs(others[name] or { }) do numbers[other] = 0 end
-						if total ~= 0 then
-							numbers[i] = now / worth(level)
-						else
-							numbers[i] = now
-							numbers.statInterpolation = numbers.statInterpolation or { }
-							numbers.statInterpolation[i] = 1
+						numbers.statInterpolation = numbers.statInterpolation or { }
+						local interpolation = numbers.statInterpolation
+						local total = interpolation[i] == 3 and numbers[i] or 0
+						for _, other in ipairs(others[name] or { }) do
+							total = total + (interpolation[other] == 3 and numbers[other] or 0)
+							numbers[other], interpolation[other] = 0, 1
 						end
+						-- Nothing grows with an effectiveness of 0.
+						local one = total ~= 0 and worth(level) or 0
+						numbers[i], interpolation[i] = one ~= 0 and now / one or now, one ~= 0 and 3 or 1
 					end
 				end
 			end

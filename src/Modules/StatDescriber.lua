@@ -199,10 +199,8 @@ local function applySpecial(val, spec)
 		val[spec.v].max = val[spec.v].max + 200
 	elseif spec.k == "passive_hash" then
 		-- Saved as a signed 16-bit number
-		if val[spec.v].min < 0 then
-			val[spec.v].min = val[spec.v].min + 65536
-			val[spec.v].max = val[spec.v].max + 65536
-		end
+		if val[spec.v].min < 0 then val[spec.v].min = val[spec.v].min + 65536 end
+		if val[spec.v].max < 0 then val[spec.v].max = val[spec.v].max + 65536 end
 	elseif spec.k == "old_leech_percent" then
 		-- What leech from before it was made a fifth now gives: 300 of the permyriad ones is 0.6%, as on Dyadian Dawn
 		val[spec.v].min = val[spec.v].min / 5

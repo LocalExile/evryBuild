@@ -16,12 +16,12 @@ sealed class ItemCatalog
         rolled = unshown = false;
         if (Modded is null || GameMods.ByHash(found.Mod.Hash) is not { } game || Mods.ById(game.Id) is not { } own || own.Stats.Count != game.Stats.Count) return found;
         int[] values = [.. found.Mod.Values];
-        bool changed = false;
+        var changed = new List<int>();
         foreach (int i in found.Untold)
         {
             var (now, was) = (own.Stats[i], game.Stats[i]);
             if ((now.Min, now.Max) == (was.Min, was.Max)) continue;
-            changed = true;
+            changed.Add(i);
             // One number can be of two stats, such as what a curse of nearby enemies does and shows.
             int twin = Enumerable.Range(0, values.Length).FirstOrDefault(t => !found.Untold.Contains(t) && Math.Abs((long)was.Min) > 1
                 && (game.Stats[t].Min, game.Stats[t].Max, own.Stats[t].Min, own.Stats[t].Max) == (was.Min, was.Max, now.Min, now.Max), -1);
@@ -30,7 +30,16 @@ sealed class ItemCatalog
             rolled |= now.Min != now.Max;
             unshown |= found.Unread && now.Min == now.Max;
         }
-        return changed ? found with { Mod = new(found.Mod.Section, found.Mod.Hash, values), Lost = false } : found;
+        // The server can have it under another number.
+        return found with { Mod = new(found.Mod.Section, own.Hash, values), Astray = [.. found.Astray.Where(n => !changed.Any(i => Says(n, game.Stats[i], own.Stats[i])))] };
+    }
+
+    /// <summary>Whether a number that was the game's value of a stat is now the server's, in whatever units.</summary>
+    static bool Says((double Now, double Was) number, ModCatalog.ModStat was, ModCatalog.ModStat now)
+    {
+        double scale = was.Min != 0 && number.Was != 0 ? number.Was / was.Min : 1, near = Math.Abs(Math.Abs(scale) - 1) < 1e-6 ? 1e-6 : 0.051;
+        double low = now.Min * scale, high = now.Max * scale;
+        return number.Now >= Math.Min(low, high) - near && number.Now <= Math.Max(low, high) + near;
     }
     /// <summary>What the server's mods changed, which the rows here have then. Null: the game's own rows.</summary>
     public ModdedMods? Modded { get; }
