@@ -402,10 +402,11 @@ class ItemSendTests(ExportBase):
         def mod(id,hash16,type,*stats): return dict(Id=id,HASH16=hash16,Name='',Domain=1,GenerationType=type,Level=1,Families=[],SpawnWeight_TagsKeys=[],SpawnWeight_Values=[],
             GenerationWeight_TagsKeys=[],GenerationWeight_Values=[],IsEssenceOnlyModifier=False,**{f'StatsKey{i+1}':stats[i][0] if i<len(stats) else None for i in range(8)},
             **{f'Stat{i+1}{end}':stats[i][1+(end=='Max')] if i<len(stats) else 0 for i in range(8) for end in ('Min','Max')})
+        # On a ring, a hybrid of stats that aren't local fits better by itself.
         armour,block='LocalIncreasedPhysicalDamageReductionRatingPercentUnique__25','AdditionalBlockChanceUnique__9'
-        self.table('Stats',[{'Id':'armour','IsLocal':False},{'Id':'block','IsLocal':False}])
+        self.table('Stats',[{'Id':'armour','IsLocal':True},{'Id':'block','IsLocal':True},{'Id':'all_armour','IsLocal':False},{'Id':'all_block','IsLocal':False}])
         self.table('Mods',[mod(armour,100,3,(0,150,250)),mod(block,101,3,(1,20,25)),
-            mod('LocalIncreasedPhysicalDamageReductionRatingPercentAndAdditionalBlockChance2',102,1,(0,31,36),(1,3,3))])
+            mod('LocalIncreasedPhysicalDamageReductionRatingPercentAndAdditionalBlockChance2',102,1,(2,31,36),(3,3,3))])
         self.table('Words',[{'Text':'Fixture','HASH32':5,'Wordlist':6}]); self.table('UniqueStashLayout',[{'WordsKey':0,'ItemVisualIdentityKey':0}])
         with connect(self.data/'world.db') as world:
             world.execute('CREATE TABLE catalog_entries(kind TEXT,key TEXT,payload TEXT,enabled INTEGER)')
