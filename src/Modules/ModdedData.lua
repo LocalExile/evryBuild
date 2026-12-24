@@ -809,6 +809,9 @@ function M:PatchModifiers(data)
 				mod.statOrder, mod.tradeHashes = order, nil
 			end
 			mod.affix, mod.level, mod.group = entry.name or "", entry.level, entry.group
+			if mod.type == "Prefix" or mod.type == "Suffix" then
+				mod.type = entry.type == generation.prefix and "Prefix" or entry.type == generation.suffix and "Suffix" or mod.type
+			end
 			mod.weightKey, mod.weightVal = { }, { }
 			for i, weight in ipairs(entry.weights or { }) do mod.weightKey[i], mod.weightVal[i] = weight[1], weight[2] end
 			-- A large cluster jewel's one notable suffix is a rule of evryBuild's own data.

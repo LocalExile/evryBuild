@@ -85,6 +85,8 @@ SNAPSHOT = {
                 'stats': [['local_tincture_cooldown_recovery_+%', 26, 34]], 'weights': [['tincture', 800], ['default', 0]]},
             'IncreasedLife12': {'hash': 1, 'name': 'Prime', 'domain': 1, 'type': 1, 'level': 86, 'group': 'IncreasedLife',
                 'stats': [['base_maximum_life', 200, 210]], 'weights': [['body_armour', 1000], ['default', 0]], 'tags': ['life']},
+            # A prefix of the game's that is a suffix now.
+            'IncreasedLife8': {'hash': 3, 'name': 'of Life', 'domain': 1, 'type': 2, 'level': 1, 'group': 'IncreasedLife', 'stats': [['base_maximum_life', 90, 99]], 'weights': [['default', 1000]]},
             **{id: {'hash': 3, 'name': 'Other', 'domain': 1, 'type': 1, 'level': 1, 'group': 'IncreasedLife', 'stats': [stat], 'weights': [['default', 1000]]}
                 for id, stat in (('IncreasedLife5', ['base_cannot_be_frozen', 1, 1]), ('IncreasedLife6', ['attack_speed_+%', 10, 15]), ('IncreasedLife7', ['base_maximum_life', -50, -40]))},
             # One the game keeps for uniques, which a server lets items have.
@@ -483,6 +485,31 @@ if moddedData.version then
 	local last for _, raw in pairs(data.uniques.modded) do if raw:match("^%s*Precursor's Emblem\n") then last = raw end end
 	result.lastByTitle = last ~= nil and main.uniqueDB.byTitle["precursor's emblem"].raw == new("Item"):Item(last, "UNIQUE").raw
 end
+result.side = data.itemMods.Item.IncreasedLife8.type
+-- Which cluster jewels the list of notables says one can be on.
+result.canAppear = { pcall(function()
+	local tab = build.itemsTab
+	tab:SetDisplayItem(new("Item"):Item("Rarity: MAGIC\nMedium Cluster Jewel\nCrafted: true\nPrefix: None\nSuffix: None\nItem Level: 84\nCluster Jewel Skill: affliction_chaos_damage_over_time_multiplier\nCluster Jewel Node Count: 4\nImplicits: 0"))
+	for _, name in ipairs({ "displayItemAffix1", "displayItemAffix2" }) do
+		local control = tab.controls[name]
+		for index, value in ipairs(control.list) do
+			local mod = type(value) == "table" and value.modList and tab.displayItem.affixes[value.modId or value.modList[1]]
+			if mod and mod[1] == "1 Added Passive Skill is Eldritch Inspiration" then
+				local tooltip = new("Tooltip"):Tooltip()
+				local popups = main.popups -- there is no tooltip while one is open
+				main.popups, tab.selControl = { }, nil
+				control.tooltipFunc(tooltip, "DROP", index, value)
+				main.popups = popups
+				local size, lines = nil, { }
+				for _, line in ipairs(tooltip.lines) do
+					local text = StripEscapes(line.text or "")
+					if text:find("^%a+ Cluster Jewel:") then size = text; lines[size] = { } elseif size and text:find("^    ") then table.insert(lines[size], (text:gsub("^ +", ""))) end
+				end
+				result.appearsOn = lines
+			end
+		end
+	end
+end) }
 result.bloodline = select(2, pcall(build.importTab.TreeVersionOf, build.importTab, { class = "Oshabi", league = "Ruthless" }))
 result.levels = { base = data.itemBases["Iron Ring"].req.level }
 for _, list in pairs(data.uniques) do
@@ -975,6 +1002,10 @@ class Modded(unittest.TestCase):
     def test_small_passives_of_other_cluster_sizes_work_but_are_not_offered(self):
         self.assertTrue(self.none['otherSize'])
         self.assertFalse(self.none['listed'])
+        self.assertEqual({'Medium Cluster Jewel:': ['Chaos Damage over Time'], 'Small Cluster Jewel:': ['Mana']}, self.none.get('appearsOn'), self.none['canAppear'])
+
+    def test_a_prefix_that_became_a_suffix(self):
+        self.assertEqual(('Prefix', 'Suffix'), (self.none['side'], self.modded['side']))
 
     def test_what_the_server_leaves_out_of_a_gem(self):
         self.assertGreater(self.none['gems'][0], 0)

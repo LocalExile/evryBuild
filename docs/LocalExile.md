@@ -181,7 +181,8 @@ Not covered:
 - effects a mod made up itself: they are shown by their name and calculate nothing;
 - lines whose wording evryBuild can't read at their new value: they are shown and calculate nothing;
 - what mods or core patches do by code, such as triggers and formulas;
-- the lists of the crafting bench and of enchantments;
+- the lists of the crafting bench and of enchantments, and new veiled, implicit and scourge modifiers;
+- the tags of a changed modifier, which catalysts go by, and the older versions of a changed unique: only the server's is listed;
 - modifiers that a mod took off a unique with choices the server's data doesn't tell, such as the gems of Replica Dragonfang's
   Flight: evryBuild's own text stays, with the changed numbers and what the mod added;
 - a base item or unique that a mod renamed also stays under the game's name, with the game's values;

@@ -899,7 +899,7 @@ holding Shift will put it in the second.]])
 							tooltip:AddLine(18, colorCodes.MAGIC..size..":")
 							local sizeSkills = self.build.data.clusterJewels.jewels[size].skills
 							for i, type in ipairs(clusterInfo.jewelTypes) do
-								if sizeSkills[type] then
+								if rawget(sizeSkills, type) then -- not those of the other sizes
 									tooltip:AddLine(14, "^7    "..sizeSkills[type].name)
 								end
 							end
