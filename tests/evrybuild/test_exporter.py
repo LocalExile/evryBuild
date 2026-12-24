@@ -284,6 +284,15 @@ class ItemSendTests(ExportBase):
         # The planner can have other numbers than the server by now.
         self.assertTrue(self.send(item=item.replace('30','40'))['ok'])
 
+    def test_the_level_of_a_unique_that_only_the_server_has_is_told(self):
+        self.table('Words',[{'Text':'Fixture','HASH32':5,'Wordlist':6}]); self.table('UniqueStashLayout',[{'WordsKey':0,'ItemVisualIdentityKey':0}])
+        item='Rarity: UNIQUE\nFixture\nIron Ring\nLevelReq: 30\nImplicits: 0'
+        self.assertIn('level requirement 30',self.send(item=item)['error'])
+        folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
+        for changed in ({'uniqueLevels':{'Fixture':{'name':'Fixture','base':'Iron Ring','level':30}}},{'uniques':{'Fixture':{'name':'Fixture','base':'Iron Ring','class':'Ring','implicits':[],'mods':[],'groups':[]}}}):
+            (folder/'modded.json').write_text(json.dumps({'format':1,'changed':changed})); preview=self.send(item=item)
+            self.assertTrue(preview['ok'],preview); self.assertTrue(any('level' in w for w in preview['warnings']),preview['warnings'])
+
     def test_a_crafted_affix_the_server_changed_or_removed_is_told(self):
         def stats(low,high): return {**{f'StatsKey{i}':0 if i==1 else None for i in range(1,9)},**{f'Stat{i}{end}':value if i==1 else 0 for i in range(1,9) for end,value in (('Min',low),('Max',high))}}
         self.table('Stats',[{'Id':'base_maximum_life','IsLocal':False}])

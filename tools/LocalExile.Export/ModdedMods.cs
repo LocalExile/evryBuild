@@ -75,7 +75,9 @@ sealed class ModdedMods
         && own.Values.Zip(mod.Values).All(v => !own.Rolls.TryGetValue(v.First, out var roll) || v.Second >= Math.Min(roll.Min, roll.Max) && v.Second <= Math.Max(roll.Min, roll.Max)));
 
     /// <summary>Whether items can differ from the game's own.</summary>
-    public bool ChangesItems => Modifiers.Count > 0 || Removed.Count > 0 || Bases.Count > 0 || BaseLevels.Count > 0;
+    public bool ChangesItems => Modifiers.Count > 0 || Removed.Count > 0 || Bases.Count > 0 || BaseLevels.Count > 0 || Uniques.Count > 0 || _levels;
+
+    bool _levels; // of uniques, which only their texts have
 
     /// <summary>Always the server's own file. evryBuild's EVRYBUILD_MODDED is for the planner alone: the character is that server's.</summary>
     public static ModdedMods Load(string folder)
@@ -100,6 +102,7 @@ sealed class ModdedMods
             modded.Each(changed, "bases", (id, own) => modded.Bases[id] = ReadBase(own));
             modded.Each(changed, "uniques", (_, own) => modded.Uniques.Add(ReadUnique(own)));
             modded.Each(changed, "baseLevels", (id, own) => modded.BaseLevels[id] = own.GetProperty("level").GetInt32());
+            modded.Each(changed, "uniqueLevels", (_, _) => modded._levels = true);
             if (root.TryGetProperty("removed", out var removed)) modded.ReadRemoved(removed);
         }, () => modded.Unread = [.. modded.Unread, "Changes of the server could not be read from mods/evrybuildsync/modded.json: the game's own numbers are used for them."]);
         return modded;

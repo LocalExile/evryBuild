@@ -426,7 +426,9 @@ static class PathOfBuildingItems
                 .Where(f => f.Lines.Any(i => i < unresolved.Count)).ToArray();
             for (int f = 0; f < found.Length; f++)
             {
-                var match = found[f] = catalog.WithServerValues(found[f], out bool rolled);
+                var match = found[f] = catalog.WithServerValues(found[f], out bool rolled, out bool unshown);
+                if (unshown)
+                    warnings.Add($"{type.Name}: '{string.Join(", ", match.Lines.Select(i => texts[i].Text))}' has the server's value, which its text doesn't show.");
                 if (rolled)
                     warnings.Add($"{type.Name}: '{string.Join(", ", match.Lines.Select(i => texts[i].Text))}' uses the top of a roll its text doesn't have.");
                 mods.Add((match.Mod, match.Lines.Any(i => i < unresolved.Count ? unresolved[i].Line.Fractured : translated[i - unresolved.Count].Line.Fractured)));

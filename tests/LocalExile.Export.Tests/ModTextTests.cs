@@ -53,6 +53,8 @@ public sealed class ModTextTests : IDisposable
             Row(13, "ManaLeech", 3, 1, (3, 60, 60)),
             Row(14, "Named", 3, 1, (5, 1, 1)),
             Row(15, "Radius", 3, 1, (5, 40, 50), (4, 800, 800)),
+            Row(16, "Twins", 3, 1, (4, -9, -9), (5, -9, -9)),
+            Row(17, "Echo", 3, 1, (5, 7, 7)),
         }));
         mods = new ModCatalog(folder);
     }
@@ -74,6 +76,8 @@ public sealed class ModTextTests : IDisposable
         ["SoulEater"] = ["Gain Soul Eater for 20 seconds"],
         ["ManaLeech"] = ["0.6% of Damage Leeched as Mana"],
         ["Radius"] = ["(40-50)% of Passives in Radius"],
+        ["Twins"] = ["Nearby Enemies have -9% to Resistance"],
+        ["Echo"] = ["Supported by Level 3 Echo"],
         ["Named"] = ["With 40 Intelligence, 5 Spectres follow"],
         ["FixedLife"] = ["+1000 to total Life"],
         ["FlaskImmunity"] = ["Grants Immunity to Bleeding for (6-8) seconds if used while Bleeding", "Grants Immunity to Corrupted Blood for (6-8) seconds if used while affected by Corrupted Blood"],
@@ -115,9 +119,27 @@ public sealed class ModTextTests : IDisposable
             """{"format":1,"changed":{"modifiers":{"Radius":{"hash":115,"name":"","domain":1,"type":3,"level":1,"group":"","stats":[["life",40,50],STAT]}}}}""".Replace("STAT", stat));
         var found = Assert.Single(Resolve(Ring, Rare, "45% of Passives in Radius"));
         Assert.Equal([45, 800], found.Mod.Values);
-        var own = new ItemCatalog(folder, ModdedMods.Load(folder)).WithServerValues(found, out bool rolled);
+        var own = new ItemCatalog(folder, ModdedMods.Load(folder)).WithServerValues(found, out bool rolled, out bool unshown);
         Assert.Equal([45, value], own.Mod.Values);
+        Assert.False(unshown);
         Assert.Equal(rolls, rolled);
+    }
+
+    [Theory]
+    [InlineData("SoulEater", 112, "[\"life\",30000]", "Gain Soul Eater for 20 seconds", new[] { 20000 }, false)]
+    [InlineData("SoulEater", 112, "[\"life\",30000]", "Gain Soul Eater for 30 seconds", new[] { 30000 }, false)]
+    [InlineData("Twins", 116, "[\"recovery\",-13],[\"life\",-13]", "Nearby Enemies have -9% to Resistance", new[] { -9, -9 }, false)]
+    [InlineData("Twins", 116, "[\"recovery\",-13],[\"life\",-13]", "Nearby Enemies have -13% to Resistance", new[] { -13, -13 }, false)]
+    [InlineData("Echo", 117, "[\"life\",9]", "Supported by Level 3 Echo", new[] { 9 }, true)]
+    public void A_text_from_before_the_servers_change_keeps_its_value_or_is_told(string id, int hash, string stats, string line, int[] values, bool told)
+    {
+        string data = Directory.CreateDirectory(Path.Combine(folder, "mods", "evrybuildsync")).FullName;
+        File.WriteAllText(Path.Combine(data, "modded.json"),
+            """{"format":1,"changed":{"modifiers":{"ID":{"hash":HASH,"name":"","domain":1,"type":3,"level":1,"group":"","stats":[STATS]}}}}"""
+                .Replace("ID", id).Replace("HASH", hash.ToString()).Replace("STATS", stats));
+        var own = new ItemCatalog(folder, ModdedMods.Load(folder)).WithServerValues(Assert.Single(Resolve(Ring, Rare, line)), out _, out bool unshown);
+        Assert.Equal(values, own.Mod.Values);
+        Assert.Equal(told, unshown);
     }
 
     [Theory]

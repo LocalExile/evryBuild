@@ -10,10 +10,10 @@ sealed class ItemCatalog
     public ModCatalog GameMods { get; }
 
     /// <summary>With the server's values for what no number of the text says, such as the radius of a jewel. Rolled: the server
-    /// rolls one of them, and the highest is used.</summary>
-    internal ModText.Found WithServerValues(ModText.Found found, out bool rolled)
+    /// rolls one of them, and the highest is used. Unshown: the text has a number that can be meant for one of them.</summary>
+    internal ModText.Found WithServerValues(ModText.Found found, out bool rolled, out bool unshown)
     {
-        rolled = false;
+        rolled = unshown = false;
         if (Modded is null || GameMods.ByHash(found.Mod.Hash) is not { } game || Mods.ById(game.Id) is not { } own || own.Stats.Count != game.Stats.Count) return found;
         int[] values = [.. found.Mod.Values];
         bool changed = false;
@@ -21,8 +21,14 @@ sealed class ItemCatalog
         {
             var (now, was) = (own.Stats[i], game.Stats[i]);
             if ((now.Min, now.Max) == (was.Min, was.Max)) continue;
-            (values[i], changed) = (now.Max, true);
+            changed = true;
+            // One number can be of two stats, such as what a curse of nearby enemies does and shows.
+            int twin = Enumerable.Range(0, values.Length).FirstOrDefault(t => !found.Untold.Contains(t) && Math.Abs((long)was.Min) > 1
+                && (game.Stats[t].Min, game.Stats[t].Max, own.Stats[t].Min, own.Stats[t].Max) == (was.Min, was.Max, now.Min, now.Max), -1);
+            if (twin >= 0) { values[i] = values[twin]; continue; }
+            values[i] = now.Max;
             rolled |= now.Min != now.Max;
+            unshown |= found.Unread && now.Min == now.Max;
         }
         return changed ? found with { Mod = new(found.Mod.Section, found.Mod.Hash, values), Lost = false } : found;
     }
