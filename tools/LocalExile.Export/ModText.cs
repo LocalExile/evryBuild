@@ -37,12 +37,14 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
     sealed record Candidate(Entry Entry, ModCatalog.Mod Mod, ModSection Section, int[] Lines, int[] Values, bool Outside, double Distance, (double, double)[] Astray, int[] Untold, bool Unread, double[] Precision);
 
     static readonly Regex Number = new(@"([+-]?)\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)|[+-]?\d+(?:\.\d+)?", RegexOptions.CultureInvariant);
-    static readonly Lazy<ModText> Bundled = new(() =>
+    static readonly Lazy<ModText> Bundled = new(() => new(Read<Dictionary<string, string[]>>("mod-text.json")));
+
+    static T Read<T>(string name)
     {
-        using var stream = typeof(ModText).Assembly.GetManifestResourceStream("mod-text.json")
-            ?? throw new InvalidOperationException("The bundled modifier text is missing.");
-        return new(JsonSerializer.Deserialize<Dictionary<string, string[]>>(stream)!);
-    });
+        using var stream = typeof(ModText).Assembly.GetManifestResourceStream(name)
+            ?? throw new InvalidOperationException($"The bundled {name} is missing.");
+        return JsonSerializer.Deserialize<T>(stream)!;
+    }
 
     public static ModText Embedded => Bundled.Value;
 
@@ -105,21 +107,21 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         if (!entries.TryGetValue(mod.Id, out var texts)) yield break;
         var entry = new Entry(mod.Id, texts);
         string[] wordings = [.. texts.Select(Wording)];
-        int[][] places = [.. wordings.Select(w => Enumerable.Range(0, lines.Count).Where(i => lines[i].Section == section && Wording(lines[i].Text) == w).ToArray())];
+        string?[] own = [.. lines.Select(l => l.Section == section ? Wording(l.Text) : null)];
+        int[][] places = [.. wordings.Select(w => Enumerable.Range(0, own.Length).Where(i => own[i] == w).ToArray())];
         // Without a line for each text there is nothing to choose.
         if (Enumerable.Range(0, wordings.Length).Any(i => places[i].Length < wordings.Count(w => w == wordings[i]))) yield break;
         var chosen = new int[wordings.Length];
         foreach (bool _ in Choices(0).Take(MostReadings))
             if (Read(entry, mod, section, [.. chosen], lines) is { } found) yield return new(found.Values, found.Precision, found.Untold, found.Lines);
 
-        // Two texts of the modifier with one wording take their lines in order.
+        // Two texts of the modifier with one wording take two lines, in either order. There is a line for each, so every choice ends in one.
         IEnumerable<bool> Choices(int at)
         {
             if (at == chosen.Length) { yield return true; yield break; }
-            int before = at == 0 ? -1 : Array.LastIndexOf(wordings, wordings[at], at - 1);
             foreach (int place in places[at])
             {
-                if (before >= 0 && place <= chosen[before]) continue;
+                if (Array.IndexOf(chosen, place, 0, at) >= 0) continue;
                 chosen[at] = place;
                 foreach (bool choice in Choices(at + 1)) yield return choice;
             }
@@ -168,30 +170,26 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
             Enumerable.Range(0, tokens.Length).Sum(i => tokens[i].Distance(numbers[i])), astray, untold, unread, precision) : null;
     }
 
-    // Fifths, tenths, hundredths, per minute for per second, milliseconds, and the leech of old uniques.
-    static readonly double[] Units = [5, 10, 60, 100, 500, 1000];
+    // From scripts/generate-mod-text.py: by stat, how many of what is saved are 1 of what is shown, and the decimals it is rounded to.
+    static readonly Lazy<Dictionary<string, Dictionary<int, int?>>> Units = new(() => Read<Dictionary<string, Dictionary<int, int?>>>("stat-units.json"));
 
-    /// <summary>How many of what the server saves are 1 of the number shown for it, or null when that number can't be the stat's.</summary>
-    internal static double? Unit(ModCatalog.ModStat stat, double shown)
+    /// <summary>How many of what the server saves are 1 of the number shown for it, and how far that number can be off. Null when
+    /// it can't be the stat's: the game shows few stats in other units, and any number can be a tenth of another by chance.</summary>
+    internal static (double Per, double Near)? Unit(ModCatalog.ModStat stat, double shown)
     {
         double saved = Math.Abs((double)stat.Min);
         shown = Math.Abs(shown);
         if (saved == 0 || shown == 0) return null;
-        if (Math.Abs(saved - shown) < 1e-6) return 1;
-        if (Unshown(stat)) return null;
-        bool leech = stat.Id.Contains("leech");
-        foreach (double unit in Units)
-        {
-            // Of the game's stats only these are shown so. For others it is chance: 1 Rage, with a cooldown of 500 milliseconds.
-            if (unit == 5 && !leech && !stat.Id.EndsWith("_per_5") || unit == 500 && !leech) continue;
-            // 320 for each minute is 5.3 for each second.
-            if (Math.Abs(saved - unit * shown) < 1e-6 || unit == 60 && Math.Abs(Math.Round(saved / unit, 1, MidpointRounding.AwayFromZero) - shown) < 1e-6) return unit;
-        }
+        if (Math.Abs(saved - shown) < 1e-6) return (1, 1e-6);
+        foreach (var (unit, decimals) in Units.Value.GetValueOrDefault(stat.Id) ?? [])
+            // 320 for each minute is 5.3 for each second. Without decimals the rest can be cut off.
+            if (Math.Abs(saved / unit - shown) < (decimals switch { null => 1e-6, 0 => 1, int some => 0.5 * Math.Pow(10, -some) + 1e-6 }))
+                return (unit, decimals == 0 ? 1 : 0.051);
         return null;
     }
 
     // A chance of 100% that the text doesn't show is none of its numbers: "Cast Level 20 Fire Burst on Hit".
-    static bool Unshown(ModCatalog.ModStat stat) => stat.Min == 100 && stat.Id.Contains('%');
+    static bool Unshown(ModCatalog.ModStat stat) => stat.Min == 100 && stat.Id.Contains('%') && !Units.Value.ContainsKey(stat.Id);
 
     static (int[] Values, (double, double)[] Astray, int[] Untold, bool Unread, double[] Precision)? StatValues(ModCatalog.Mod mod, Token[] tokens, double[] numbers)
     {
@@ -246,15 +244,18 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         bool Changed(int token) => Math.Abs(numbers[token] - tokens[token].Low) > 1e-6;
         int[] changed = [.. free.Where(i => tokens[i].Low == tokens[i].High && Changed(i))];
         bool Hidden(int s) => values[s] is null && Unshown(mod.Stats[s]);
-        bool InUnits(int s, int token) => Unit(mod.Stats[s], tokens[token].Low) > 1;
+        bool InUnits(int s, int token) => Unit(mod.Stats[s], tokens[token].Low) is { Per: > 1 };
         int[] left = [.. Enumerable.Range(0, values.Length).Where(s => values[s] is null && mod.Stats[s].Min != 0 && !Hidden(s))];
         // Next to such a chance the number can also be of nothing here.
         bool alone = !Enumerable.Range(0, values.Length).Any(Hidden);
         if (changed is [var last] && left is [var only] && tokens[last].Low != 0 && (alone || InUnits(only, last)))
         {
+            // The unit itself where it is known: the game's own number is rounded too, 20 for each minute is 0.3 for each second.
+            var unit = Unit(mod.Stats[only], tokens[last].Low);
+            double scale = unit is { } known ? known.Per * Math.Sign(mod.Stats[only].Min) * Math.Sign(tokens[last].Low) : mod.Stats[only].Min / tokens[last].Low;
             // The same as before: the number is of something else, or too close to tell.
-            if (Whole(mod.Stats[only].Min * numbers[last] / tokens[last].Low) is { } value && value != mod.Stats[only].Min)
-            { values[only] = value; free.Remove(last); precision[only] = Within(mod.Stats[only].Min / tokens[last].Low); }
+            if (Whole(scale * numbers[last]) is { } value && value != mod.Stats[only].Min)
+            { values[only] = value; free.Remove(last); precision[only] = Math.Max(Within(scale), unit is { Per: > 1 } rounded ? rounded.Per * rounded.Near : 0); }
         }
         // Or still the game's number, in other units: 1.6% for a leech of 160.
         else if (left is [var same] && free.Where(i => tokens[i].Low == tokens[i].High).ToArray() is [var number] && !Changed(number) && tokens[number].Low != 0

@@ -1039,6 +1039,27 @@ local function basesOf(raw)
 		if line > 1 then
 			if text:gsub("%b{}", ""):find(":", 1, true) or #found > 0 and text:sub(1, 1) ~= "{" then break end
 			t_insert(found, (text:gsub("%b{}", "")))
+			-- The only one is for all variants.
+			if text:sub(1, 1) ~= "{" then break end
+		end
+	end
+	return found
+end
+
+-- Those it has today, as the server names them. The others are of versions from before a patch.
+local function currentBases(raw)
+	local names, found, seen, line = { }, { }, { }, 0
+	for name in raw:gmatch("\nVariant: ([^\n]+)") do t_insert(names, name) end
+	local count = #basesOf(raw)
+	for text in raw:gmatch("[^\n]+") do
+		line = line + 1
+		if line > count + 1 then break end
+		local variants, current = text:match("{variant:([%d,]+)}"), false
+		for id in (variants or ""):gmatch("%d+") do current = current or not (names[tonumber(id)] or ""):match("Pre %d") end
+		local base = usualBase(text)
+		if line > 1 and (current or not variants) and not seen[base] then
+			seen[base] = true
+			t_insert(found, base)
 		end
 	end
 	return found
@@ -1331,26 +1352,64 @@ function M:PatchUniques(data)
 			t_insert(added, raw)
 		end
 	end)
+	local levels, counts = { }, { }
 	each("uniqueLevels", function(_, entry)
-		local own = places[plain(entry.name)] or { }
-		-- With more than one of the name, here and beside evryBuild's own, only the one on the base that is meant.
-		local count = #own
-		for _, raw in ipairs(added) do if plain((uniqueHeader(raw))) == plain(entry.name) then count = count + 1 end end
-		local function level(raw)
-			local name, base = uniqueHeader(raw)
-			if plain(name) ~= plain(entry.name) or usualBase(baseOf[raw] or base) ~= plain(entry.base) and count > 1 then return end
-			local levelled = raw:gsub("\nLevelReq: %d+", ""):gsub("\nRequires Level:? %d+[^\n]*", "")
-			levelled = levelled:gsub("^(%s*[^\n]+\n[^\n]+\n)", "%1LevelReq: "..entry.level.."\n", 1)
-			baseOf[levelled] = baseOf[raw]
-			return levelled
-		end
-		for _, one in ipairs(own) do one.list[one.index] = level(one.list[one.index]) or one.list[one.index] end
-		for i, raw in ipairs(added) do added[i] = level(raw) or raw end
+		local name = plain(entry.name)
+		levels[name] = levels[name] or { }
+		levels[name][plain(entry.base)] = entry.level
+		counts[name] = #(places[name] or { })
 	end)
+	local beside = { }
+	for _, raw in ipairs(added) do
+		local name = plain((uniqueHeader(raw)))
+		if counts[name] then counts[name] = counts[name] + 1 end
+		beside[name.."|"..usualBase(baseOf[raw])] = true
+	end
+	local function level(raw, isOwn)
+		local name = plain((uniqueHeader(raw)))
+		local own = levels[name]
+		if not own then return raw end
+		local bases, new = baseOf[raw] and { usualBase(baseOf[raw]) } or currentBases(raw), nil
+		if #bases > 1 then
+			-- The server has a unique for each of these, and here is one level for all.
+			for _, base in ipairs(bases) do
+				if not own[base] or new and own[base] ~= new then
+					ConPrintf("Modded data: %s keeps its level, as the server changed it for some of its bases only", name)
+					return raw
+				end
+				new = own[base]
+			end
+		else
+			-- With more than one of the name, here and beside evryBuild's own, only the one on the base that is meant.
+			new = own[bases[1]]
+			if not new and counts[name] == 1 then _, new = next(own) end
+			-- Where the changed one stands beside it, this is still the game's.
+			if not new or isOwn and beside[name.."|"..bases[1]] then return raw end
+		end
+		local levelled = raw:gsub("\nLevelReq: %d+", ""):gsub("\nRequires Level:? %d+[^\n]*", "")
+		-- Below all of its bases, which are read up to the first line that is something else.
+		levelled = levelled:gsub("^(%s*[^\n]+\n"..("[^\n]+\n"):rep(m_max(#basesOf(levelled), 1))..")", "%1LevelReq: "..new.."\n", 1)
+		baseOf[levelled] = baseOf[raw]
+		return levelled
+	end
+	for name in pairs(levels) do
+		for _, one in ipairs(places[name] or { }) do one.list[one.index] = level(one.list[one.index], true) end
+	end
+	for i, raw in ipairs(added) do added[i] = level(raw) end
+	local gone = { }
 	for _, id in ipairs(removed("uniques")) do
 		local name, base = plain(id):match("^(.-)|(.+)$")
-		for _, one in ipairs(places[name or plain(id)] or { }) do
-			if #places[name or plain(id)] == 1 or usualBase(one.base) == base then one.list[one.index] = nil end
+		name = name or plain(id)
+		gone[name] = gone[name] or { }
+		gone[name][base or "any"] = true
+	end
+	for name, bases in pairs(gone) do
+		for _, one in ipairs(places[name] or { }) do
+			local own = currentBases(one.raw)
+			local all = true
+			for _, base in ipairs(own) do all = all and bases[base] end
+			-- One with several bases stays while the server still has one of them.
+			if all or #places[name] == 1 and (#own == 1 or bases.any) then one.list[one.index] = nil end
 		end
 	end
 	data.uniques.modded = added

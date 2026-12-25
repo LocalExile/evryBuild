@@ -11,7 +11,10 @@ public sealed class ModTextTests : IDisposable
 
     static readonly (string Id, bool Local)[] Stats =
     [
-        ("local_armour", true), ("armour", false), ("local_es", true), ("leech", false), ("recovery", false), ("life", false), ("burst_on_hit_%", false), ("fortification_+1_per_5", false),
+        ("local_armour", true), ("armour", false), ("local_es", true), ("leech", false), ("recovery", false), ("life", false), ("burst_on_hit_%", false), ("max_fortification_+1_per_5", false),
+        // Of the game, which shows them for each second, in hundredths, seconds, fifths, and for each second with two decimals.
+        ("base_mana_regeneration_rate_per_minute", false), ("life_leech_from_any_damage_permyriad", false), ("adrenaline_on_vaal_skill_use_duration_ms", false),
+        ("old_do_not_use_life_leech_from_physical_damage_%", false), ("life_regeneration_rate_per_minute_%", false),
     ];
 
     public ModTextTests()
@@ -49,27 +52,36 @@ public sealed class ModTextTests : IDisposable
             Row(9, "SpellSuppression150", 2, 1, (5, 9, 10)),
             Row(10, "FlaskImmunity", 2, 2, (5, 6, 8)),
             Row(11, "FixedLife", 3, 1, (5, 1000, 1000)),
-            Row(12, "SoulEater", 3, 1, (5, 20000, 20000)),
-            Row(13, "ManaLeech", 3, 1, (3, 60, 60)),
+            Row(12, "SoulEater", 3, 1, (10, 20000, 20000)),
+            Row(13, "ManaLeech", 3, 1, (9, 60, 60)),
             Row(14, "Named", 3, 1, (5, 1, 1)),
             Row(15, "Radius", 3, 1, (5, 40, 50), (4, 800, 800)),
             Row(16, "Twins", 3, 1, (4, -9, -9), (5, -9, -9)),
             Row(17, "Echo", 3, 1, (5, 7, 7)),
-            Row(18, "Pair", 3, 1, (4, 2400, 2400), (5, 7, 7)),
-            Row(19, "OldLeech", 3, 1, (3, 10, 10)),
+            Row(18, "Pair", 3, 1, (8, 2400, 2400), (5, 7, 7)),
+            Row(19, "OldLeech", 3, 1, (11, 10, 10)),
             Row(20, "Burst20", 3, 1, (6, 100, 100)),
             Row(21, "Burst10", 3, 1, (6, 100, 100)),
             Row(22, "Burst1", 3, 1, (6, 100, 100)),
             Row(23, "Presence", 3, 1, (6, 100, 100), (5, 1, 1)),
-            Row(24, "Might", 3, 1, (6, 100, 100), (5, 10000, 10000)),
+            Row(24, "Might", 3, 1, (6, 100, 100), (10, 10000, 10000)),
             Row(25, "Zone", 3, 1, (4, 800, 800), (5, 7, 7)),
             Row(26, "Fifth", 3, 1, (4, 100, 100), (5, 7, 7)),
             Row(27, "Fort", 3, 1, (7, 15, 15), (5, 7, 7)),
-            Row(28, "Sixty", 3, 1, (4, 320, 320), (5, 7, 7)),
+            Row(28, "Sixty", 3, 1, (8, 320, 320), (5, 7, 7)),
             Row(29, "Rage", 3, 1, (4, 500, 500), (5, 7, 7)),
             Row(30, "Twice", 3, 1, (5, 40, 50), (4, 60, 70)),
             Row(32, "Three", 3, 1, (0, 9, 9), (2, 4, 4), (5, 8, 8)),
             Row(31, "Chance", 3, 1, (6, 100, 100), (5, 7, 7)),
+            Row(33, "R10", 3, 1, (4, 10, 10), (5, 7, 7)),
+            Row(34, "R60", 3, 1, (4, 60, 60), (5, 7, 7)),
+            Row(35, "R100", 3, 1, (4, 100, 100), (5, 7, 7)),
+            Row(36, "R1000", 3, 1, (4, 1000, 1000), (5, 7, 7)),
+            Row(37, "SlowMana", 3, 1, (8, 20, 20)),
+            Row(38, "ManaLoss", 3, 1, (8, -20, -20)),
+            Row(39, "PercentLife", 3, 1, (12, 100, 100), (5, 7, 7)),
+            Row(40, "Many", 3, 1, (5, 1, 1)),
+            Row(41, "OnlyPercent", 3, 1, (12, 100, 100)),
         }));
         mods = new ModCatalog(folder);
     }
@@ -101,6 +113,15 @@ public sealed class ModTextTests : IDisposable
         ["Rage"] = ["Gain 1 Rage, with 3 Uses"],
         ["Three"] = ["+9 to Armour", "+4 to maximum Energy Shield", "+8 to Life"],
         ["Chance"] = ["Explode for 10%, with 3 Uses"],
+        ["R10"] = ["Gain 1 Ten, with 3 Uses"],
+        ["R60"] = ["Gain 1 Sixty, with 3 Uses"],
+        ["R100"] = ["Gain 1 Hundred, with 3 Uses"],
+        ["R1000"] = ["Gain 1 Thousand, with 3 Uses"],
+        ["SlowMana"] = ["Regenerate 0.3 slow Mana"],
+        ["ManaLoss"] = ["Lose 0.3 Mana"],
+        ["PercentLife"] = ["Regenerate 1.67% of Life, with 3 Uses"],
+        ["OnlyPercent"] = ["Regenerate 1.67% of slow Life"],
+        ["Many"] = [.. Enumerable.Repeat("+1 to Many", 20)],
         ["Twice"] = ["+(40-50) to Both", "+(60-70) to Both"],
         ["OldLeech"] = ["2% of Old Damage Leeched"],
         ["Burst20"] = ["Cast Level 20 Burst on Hit"],
@@ -156,14 +177,16 @@ public sealed class ModTextTests : IDisposable
     }
 
     [Theory]
-    [InlineData("SoulEater", 112, "[\"life\",30000]", "Gain Soul Eater for 20 seconds", new[] { 20000 }, false)]
-    [InlineData("Might", 124, "[\"burst_on_hit_%\",100],[\"life\",20000]", "Gain Might for 20 seconds on Hit", new[] { 100, 20000 }, false)]
+    [InlineData("SoulEater", 112, "[\"adrenaline_on_vaal_skill_use_duration_ms\",30000]", "Gain Soul Eater for 20 seconds", new[] { 20000 }, false)]
+    [InlineData("Might", 124, "[\"burst_on_hit_%\",100],[\"adrenaline_on_vaal_skill_use_duration_ms\",20000]", "Gain Might for 20 seconds on Hit", new[] { 100, 20000 }, false)]
     // Next to a chance the text doesn't show, a changed number isn't of the flag that is left.
     [InlineData("Presence", 123, "[\"burst_on_hit_%\",100],[\"life\",1]", "Intimidate Enemies for 8 seconds on Hit", new[] { 100, 1 }, false)]
-    [InlineData("SoulEater", 112, "[\"life\",30000]", "Gain Soul Eater for 30 seconds", new[] { 30000 }, false)]
+    [InlineData("SoulEater", 112, "[\"adrenaline_on_vaal_skill_use_duration_ms\",30000]", "Gain Soul Eater for 30 seconds", new[] { 30000 }, false)]
     [InlineData("Twins", 116, "[\"recovery\",-13],[\"life\",-13]", "Nearby Enemies have -9% to Resistance", new[] { -9, -9 }, false)]
     [InlineData("Twins", 116, "[\"recovery\",-13],[\"life\",-13]", "Nearby Enemies have -13% to Resistance", new[] { -13, -13 }, false)]
     [InlineData("Echo", 117, "[\"life\",9]", "Supported by Level 3 Echo", new[] { 9 }, true)]
+    // A hundred that the text does show, in its own unit.
+    [InlineData("OnlyPercent", 141, "[\"life_regeneration_rate_per_minute_%\",200]", "Regenerate 1.67% of slow Life", new[] { 100 }, false)]
     // A number that would be the chance in fifths, tenths or hundredths.
     [InlineData("Burst20", 120, "[\"burst_on_hit_%\",50]", "Cast Level 20 Burst on Hit", new[] { 50 }, true)]
     [InlineData("Burst10", 121, "[\"burst_on_hit_%\",50]", "Enemies Explode, dealing 10% of their Life", new[] { 50 }, true)]
@@ -194,7 +217,7 @@ public sealed class ModTextTests : IDisposable
     [InlineData("Recover 50, Level 5 Pair", true)]
     public void A_number_the_servers_value_does_not_explain_stays_lost(string line, bool lost)
     {
-        var own = OnTheServer("Pair", 118, "[\"recovery\",3000],[\"life\",7]", line);
+        var own = OnTheServer("Pair", 118, "[\"base_mana_regeneration_rate_per_minute\",3000],[\"life\",7]", line);
         Assert.Equal([3000, 7], own.Mod.Values);
         Assert.Equal(lost, own.Lost);
     }
@@ -203,10 +226,15 @@ public sealed class ModTextTests : IDisposable
     [InlineData("Zone", 125, "[\"recovery\",1000]", "Radius of 50, Level 3 Zone", true)] // twentieths are no unit
     [InlineData("Fifth", 126, "[\"recovery\",75]", "Cast Level 15 Fifth, with 3 Uses", true)] // 20 is a fifth of 100 by chance
     [InlineData("Rage", 129, "[\"recovery\",1000]", "Gain 2 Rage, with 3 Uses", true)] // as 1 is of 500
+    [InlineData("R10", 133, "[\"recovery\",20]", "Gain 2 Ten, with 3 Uses", true)]
+    [InlineData("R60", 134, "[\"recovery\",120]", "Gain 2 Sixty, with 3 Uses", true)]
+    [InlineData("R100", 135, "[\"recovery\",200]", "Gain 2 Hundred, with 3 Uses", true)]
+    [InlineData("R1000", 136, "[\"recovery\",2000]", "Gain 2 Thousand, with 3 Uses", true)]
+    [InlineData("PercentLife", 139, "[\"life_regeneration_rate_per_minute_%\",200]", "Regenerate 3.33% of Life, with 3 Uses", false)] // 100, but a unit of its own
     [InlineData("Chance", 131, "[\"burst_on_hit_%\",50]", "Explode for 5%, with 3 Uses", true)] // a chance the text doesn't show
-    [InlineData("Fort", 127, "[\"fortification_+1_per_5\",20]", "+4 to Fortification, with 2 Uses", false)]
-    [InlineData("Sixty", 128, "[\"recovery\",640]", "Regenerate 10.7 Mana, with 3 Uses", false)]
-    [InlineData("Sixty", 128, "[\"recovery\",640]", "Regenerate 9.7 Mana, with 3 Uses", true)]
+    [InlineData("Fort", 127, "[\"max_fortification_+1_per_5\",20]", "+4 to Fortification, with 2 Uses", false)]
+    [InlineData("Sixty", 128, "[\"base_mana_regeneration_rate_per_minute\",640]", "Regenerate 10.7 Mana, with 3 Uses", false)]
+    [InlineData("Sixty", 128, "[\"base_mana_regeneration_rate_per_minute\",640]", "Regenerate 9.7 Mana, with 3 Uses", true)]
     public void Only_a_unit_the_game_shows_a_stat_in_explains_a_number(string id, int hash, string stat, string line, bool lost) =>
         Assert.Equal(lost, OnTheServer(id, hash, stat + ",[\"life\",7]", line).Lost);
 
@@ -220,14 +248,50 @@ public sealed class ModTextTests : IDisposable
         Assert.Equal(400, hybrid.Distinct().Count());
         Assert.Equal(1000, Text.Readings(mods.ById("LocalHybrid")!, ModSection.Explicit, Lines(500)).Count());
         ModText.Line[] both = [.. new[] { 41, 62, 43 }.Select(n => new ModText.Line(ModSection.Explicit, $"+{n} to Both"))];
-        Assert.Equal([(0, 1), (0, 2), (1, 2)], Text.Readings(mods.ById("Twice")!, ModSection.Explicit, both).Select(r => (r.Lines[0], r.Lines[1])));
+        Assert.Equal([(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)], Text.Readings(mods.ById("Twice")!, ModSection.Explicit, both).Select(r => (r.Lines[0], r.Lines[1])));
         Assert.Empty(Text.Readings(mods.ById("LocalHybrid")!, ModSection.Implicit, Lines(1)));
         // Too few lines for one of the texts: the choices for the others are not gone through.
         var clock = System.Diagnostics.Stopwatch.StartNew();
         Assert.Empty(Text.Readings(mods.ById("Three")!, ModSection.Explicit, Lines(40000)));
         Assert.Empty(Text.Readings(mods.ById("Twice")!, ModSection.Explicit, both[..1]));
+        // Or as many as there are texts, all of one wording.
+        foreach (int count in new[] { 19, 20, 21, 40 })
+            Assert.Equal(count < 20 ? 0 : 1000, Text.Readings(mods.ById("Many")!, ModSection.Explicit,
+                [.. Enumerable.Range(0, count).Select(i => new ModText.Line(ModSection.Explicit, $"+{i} to Many"))]).Count());
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), clock.Elapsed.ToString());
     }
+
+    [Fact]
+    public void Lines_of_one_wording_are_also_read_in_the_other_order()
+    {
+        ModText.Line[] swapped = [new(ModSection.Explicit, "+65 to Both"), new(ModSection.Explicit, "+45 to Both")];
+        Assert.Contains(Text.Readings(mods.ById("Twice")!, ModSection.Explicit, swapped), r => r.Values.SequenceEqual([45, 65]));
+    }
+
+    [Theory]
+    [InlineData("SlowMana", "Regenerate 3.3 slow Mana", 200)]
+    [InlineData("SlowMana", "Regenerate 166.7 slow Mana", 10000)]
+    [InlineData("ManaLoss", "Lose 3.3 Mana", -200)]
+    [InlineData("SoulEater", "Gain Soul Eater for 30 seconds", 30000)]
+    public void A_small_number_that_is_rounded_still_fits_a_large_change(string id, string line, int value)
+    {
+        var text = Assert.Single(Text.Readings(mods.ById(id)!, ModSection.Explicit, [new(ModSection.Explicit, line)]));
+        Assert.Empty(text.Untold);
+        Assert.InRange(value, text.Values[0] - text.Precision[0], text.Values[0] + text.Precision[0]);
+        Assert.InRange(text.Precision[0], 0, 100);
+    }
+
+    [Theory]
+    [InlineData("rallying_cry_buff_effect_1%_per_5_stat_value", 50, 10, 5)]
+    [InlineData("max_fortification_while_affected_by_glorious_madness_+1_per_4", 60, 15, 4)]
+    [InlineData("life_and_energy_shield_degeneration_permyriad_per_minute_per_minion", 3000, 0.5, 6000)]
+    [InlineData("life_regeneration_rate_per_minute_%", 56, 0.93, 60)]
+    [InlineData("projectiles_pierce_1_additional_target_per_10_stat_value", 25, 2, 10)] // the rest is cut off
+    [InlineData("projectiles_pierce_1_additional_target_per_10_stat_value", 25, 4, null)]
+    [InlineData("local_maximum_added_lightning_damage", 30, 3, null)] // Adds 3 to 30 Lightning Damage
+    [InlineData("chance_to_intimidate_on_hit_%", 40, 4, null)]
+    public void The_units_are_the_games(string stat, int saved, double shown, int? unit) =>
+        Assert.Equal((double?)unit, ModText.Unit(new(stat, saved, saved), shown)?.Per);
 
     [Theory]
     [InlineData("[\"life\",7]")]

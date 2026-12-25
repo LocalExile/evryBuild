@@ -38,9 +38,9 @@ sealed class ItemCatalog
     static bool Says((double Now, double Was) number, ModCatalog.ModStat was, ModCatalog.ModStat now)
     {
         if (ModText.Unit(was, number.Was) is not { } unit) return false;
-        double scale = Math.Sign(number.Was) * Math.Sign(was.Min) / unit, near = unit == 1 ? 1e-6 : 0.051;
+        double scale = Math.Sign(number.Was) * Math.Sign(was.Min) / unit.Per;
         double low = now.Min * scale, high = now.Max * scale;
-        return number.Now >= Math.Min(low, high) - near && number.Now <= Math.Max(low, high) + near;
+        return number.Now >= Math.Min(low, high) - unit.Near && number.Now <= Math.Max(low, high) + unit.Near;
     }
     /// <summary>What the server's mods changed, which the rows here have then. Null: the game's own rows.</summary>
     public ModdedMods? Modded { get; }

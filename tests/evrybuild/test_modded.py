@@ -715,6 +715,8 @@ def child(script=SCRIPT):
 
 # What only a changed tree, skill or unique can have.
 def skill(stat): return {'cast': 1000, 'stats': {':requires': 1, 'x': stat}}
+ALL_EMBLEMS = 'Prismatic Ring, Ruby Ring, Sapphire Ring, Topaz Ring, Two-Stone Ring (Cold/Lightning), Two-Stone Ring (Fire/Cold), Two-Stone Ring (Fire/Lightning)'
+EMBLEMS = ((7, 'Topaz Ring', 57), (8, 'Ruby Ring', 58), (9, 'Prismatic Ring', 59))
 EDGES = {'format': 1, 'changed': {
     'skills': {'TestUnmarked': skill(50), 'TestMixed': skill(1000), 'TestStill': skill(20)},
     'passives': {'start': {'skill': 54447, 'name': 'WITCH', 'stats': [], 'icon': '', 'links': [WILDWOOD, 57264]}, # without a place, as one that was taken out
@@ -722,9 +724,12 @@ EDGES = {'format': 1, 'changed': {
         'cluster_keystone': {'skill': 12953, 'name': 'Disciple', 'stats': [['base_maximum_life', 60]], 'icon': '', 'links': [], 'at': [-13000, 13000, 0, 0]},
         'still_keystone': {'skill': 3354, 'name': 'Messenger', 'keystone': True, 'stats': [['base_maximum_life', 60]], 'icon': '', 'links': [], 'at': [-14000, 13000, 0, 0]}},
     'uniques': {f'Twin{n}': {'name': 'Twin Band', 'base': base, 'implicits': [], 'mods': [stat_mod('base_maximum_life', n, n)]} for n, base in ((1, 'Iron Ring'), (2, 'Iron Ring'), (3, 'Coral Ring'))}
-        # Stands beside evryBuild's own, which has another base.
-        | {'Emblem': {'name': "Precursor's Emblem", 'base': 'Ruby Ring', 'implicits': [], 'mods': [stat_mod('base_maximum_life', 9, 9)]}},
-    'uniqueLevels': {'Emblem': {'name': "Precursor's Emblem", 'base': 'Ruby Ring', 'level': 55}, 'Twin': {'name': 'Twin Band', 'base': 'Iron Ring', 'level': 44}}}, 'removed': {}, 'grants': {}}
+        # Stand beside evryBuild's own, which has all of these bases: the first, one between and the last.
+        | {f'Emblem{n}': {'name': "Precursor's Emblem", 'base': base, 'implicits': [], 'mods': [stat_mod('base_maximum_life', n, n)]} for n, base, _ in EMBLEMS},
+    'uniqueLevels': {f'Emblem{n}': {'name': "Precursor's Emblem", 'base': base, 'level': level} for n, base, level in EMBLEMS} | {
+        # Of three with this name, and one with one base today, which has another for its old versions.
+        'Delusion': {'name': "Doryani's Delusion", 'base': 'Leviathan Greaves', 'level': 71}, 'Moonsorrow': {'name': 'Moonsorrow', 'base': 'Kinetic Wand', 'level': 66},
+        'Blightwell': {'name': 'Blightwell', 'base': 'Shield Crab Talisman', 'level': 13}, 'Twin': {'name': 'Twin Band', 'base': 'Iron Ring', 'level': 44}}}, 'removed': {}, 'grants': {}}
 EDGES_SCRIPT = r"""
 dofile("HeadlessWrapper.lua")
 local result = { error = moddedData.error, skills = { }, levels = { } }
@@ -750,9 +755,46 @@ if ok then
 end
 result.emblems = { }
 for _, list in pairs(data.uniques) do for _, raw in pairs(type(list) == "table" and list or { }) do
-	if type(raw) == "string" and raw:match("^%s*Precursor's Emblem\n") then table.insert(result.emblems, { raw:find("+9 to maximum Life", 1, true) ~= nil, raw:match("LevelReq: (%d+)") or "" }) end
+	if type(raw) == "string" and raw:match("^%s*Precursor's Emblem\n") then table.insert(result.emblems, { raw:match("%+(%d) to maximum Life") or "", raw:match("LevelReq: (%d+)") or "", raw }) end
 end end
-table.sort(result.emblems, function(a) return a[1] end)
+table.sort(result.emblems, function(a, b) return a[1] < b[1] end)
+-- The bases an item with this text can have, with the level it needs.
+local function basesFrom(raw)
+	local found, item = { }, new("Item"):Item("Rarity: UNIQUE\n"..raw)
+	for name in pairs(item.baseLines) do table.insert(found, name) end
+	table.sort(found)
+	return { table.concat(found, ", "), item.requirements.level }
+end
+local function textsOf(uniques, title)
+	local found = { }
+	for _, list in pairs(uniques) do for _, raw in pairs(type(list) == "table" and list or { }) do
+		if type(raw) == "string" and raw:match("^%s*([^\n]+)") == title then table.insert(found, basesFrom(raw)) end
+	end end
+	table.sort(found, function(a, b) return a[1] < b[1] end)
+	return found
+end
+local emblem = result.emblems[1][3]
+for _, one in ipairs(result.emblems) do one[3] = basesFrom(one[3])[1] end
+result.several = { }
+for _, title in ipairs({ "Doryani's Delusion", "Moonsorrow", "Blightwell" }) do result.several[title] = textsOf(data.uniques, title) end
+for _, list in pairs(data.uniques) do for _, raw in pairs(type(list) == "table" and list or { }) do
+	if type(raw) == "string" and raw:match("^%s*Moonsorrow\n") then result.below = raw:match("^%s*Moonsorrow\n{[^\n]+Imbued Wand\n{[^\n]+Kinetic Wand\nLevelReq: 66\n") ~= nil end
+end end
+-- One with several bases, when the server changes or takes out some of them, or all.
+local changed, gone = moddedData.changed, moddedData.removed
+local bases = { "Topaz Ring", "Sapphire Ring", "Ruby Ring", "Two-Stone Ring", "Prismatic Ring" }
+result.some = { }
+for _, count in ipairs({ 1, #bases }) do
+	for _, kind in ipairs({ "changed", "removed" }) do
+		local levels, ids = { }, { }
+		for i = 1, count do levels[i], ids[i] = { name = "Precursor's Emblem", base = bases[i], level = 12 }, "Precursor's Emblem|"..bases[i] end
+		moddedData.changed, moddedData.removed = kind == "changed" and { uniqueLevels = levels } or { }, kind == "removed" and { uniques = ids } or { }
+		local fake = setmetatable({ uniques = { ring = { emblem } } }, { __index = data })
+		moddedData:PatchUniques(fake)
+		result.some[kind..count] = textsOf(fake.uniques, "Precursor's Emblem")
+	end
+end
+moddedData.changed, moddedData.removed = changed, gone
 local form, node = tree.clusterNodeMap["Fan the Flames"], tree.nodes[45128]
 result.form = { form.name, form.isNotable == true, node.name, node.isNotable == true, form.sd[1], form.sd ~= node.sd, form.modList ~= node.modList, form.modKey == node.modKey, next(form.out) == nil and form.out ~= node.out }
 local kitava = tree.clusterNodeMap["Disciple of Kitava"]
@@ -1008,9 +1050,20 @@ class Modded(unittest.TestCase):
         self.assertEqual([['1', '44'], ['2', '44'], ['3', '']], self.edges['levels'])
 
     def test_the_level_of_a_unique_beside_evrybuilds_own_is_only_its_own(self):
-        self.assertEqual([[True, '55']], [one for one in self.edges['emblems'] if one[0]])
-        self.assertTrue([one for one in self.edges['emblems'] if not one[0]])
-        self.assertNotIn([False, '55'], self.edges['emblems'])
+        self.assertEqual([['', '49', ALL_EMBLEMS]] + [[str(n), str(level), base] for n, base, level in EMBLEMS], self.edges['emblems'])
+
+    def test_the_level_of_a_unique_with_several_bases(self):
+        several = self.edges['several']
+        self.assertEqual(['Leviathan Greaves, Titan Greaves', 71], several["Doryani's Delusion"][0])
+        self.assertEqual(3, len(several["Doryani's Delusion"]))
+        self.assertNotIn(71, [level for _, level in several["Doryani's Delusion"][1:]])
+        self.assertEqual([['Imbued Wand, Kinetic Wand', 66]], several['Moonsorrow'])
+        self.assertIs(True, self.edges['below'])
+        self.assertEqual([['Clutching Talisman, Shield Crab Talisman', 13]], several['Blightwell'])
+
+    def test_a_unique_that_the_server_has_for_each_base_changes_when_all_of_them_do(self):
+        self.assertEqual({'changed1': [[ALL_EMBLEMS, 49]], 'changed5': [[ALL_EMBLEMS, 12]], 'removed1': [[ALL_EMBLEMS, 49]], 'removed5': []},
+            {name: list(found) for name, found in self.edges['some'].items()})
 
     def test_a_cluster_jewels_notable_is_in_no_ascendancy_and_a_name_in_other_capitals_stays(self):
         self.assertEqual(['Necromancer', 'nil', 'nil', 'nil', 'nil', 'nil'], self.edges['flags'])
