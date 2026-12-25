@@ -175,13 +175,15 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
 
     /// <summary>How many of what the server saves are 1 of the number shown for it, and how far that number can be off. Null when
     /// it can't be the stat's: the game shows few stats in other units, and any number can be a tenth of another by chance.</summary>
-    internal static (double Per, double Near)? Unit(ModCatalog.ModStat stat, double shown)
+    internal static (double Per, double Near)? Unit(ModCatalog.ModStat stat, double shown) => Unit(stat.Id, stat.Min, shown);
+
+    static (double Per, double Near)? Unit(string stat, double saved, double shown)
     {
-        double saved = Math.Abs((double)stat.Min);
+        saved = Math.Abs(saved);
         shown = Math.Abs(shown);
         if (saved == 0 || shown == 0) return null;
         if (Math.Abs(saved - shown) < 1e-6) return (1, 1e-6);
-        foreach (var (unit, decimals) in Units.Value.GetValueOrDefault(stat.Id) ?? [])
+        foreach (var (unit, decimals) in Units.Value.GetValueOrDefault(stat) ?? [])
             // 320 for each minute is 5.3 for each second. Without decimals the rest can be cut off.
             if (Math.Abs(saved / unit - shown) < (decimals switch { null => 1e-6, 0 => 1, int some => 0.5 * Math.Pow(10, -some) + 1e-6 }))
                 return (unit, decimals == 0 ? 1 : 0.051);
@@ -200,6 +202,7 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         static int? Whole(double value) => Math.Round(value, MidpointRounding.AwayFromZero) is >= int.MinValue and <= int.MaxValue and var whole ? (int)whole : null;
         // Texts have one decimal or more in larger units, and both the range and the roll in it are rounded.
         static double Within(double scale) => Math.Abs(scale) > 1 + 1e-6 ? Math.Abs(scale) * 0.0999 : 0;
+        static double Off((double Per, double Near) unit) => Math.Max(Within(unit.Per), unit.Per * unit.Near);
         // A displayed range equal to the stat's, or its negative ("reduced" shows a negative stat as a positive number).
         for (int s = 0; s < values.Length; s++)
         {
@@ -221,10 +224,18 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
             if (values[s] is not null || stat.Min == stat.Max) continue;
             int token = free.FirstOrDefault(i => tokens[i].Low != tokens[i].High, -1);
             if (token < 0) return null;
-            double share = (numbers[token] - tokens[token].Low) / (tokens[token].High - tokens[token].Low);
-            if (Whole(stat.Min + (stat.Max - (double)stat.Min) * share) is not { } value) return null;
+            double scale = (stat.Max - (double)stat.Min) / (tokens[token].High - tokens[token].Low);
+            double result = stat.Min + scale * (numbers[token] - tokens[token].Low);
+            precision[s] = Within(scale);
+            // Both ends of the range are rounded, which adds up outside of it. There it is the unit that counts.
+            if (!tokens[token].Holds(numbers[token]) && Unit(stat.Id, stat.Min, tokens[token].Low) is { Per: > 1 } low
+                && Unit(stat.Id, stat.Max, tokens[token].High) is { } high && low == high)
+            {
+                scale = low.Per * Math.Sign(stat.Min) * Math.Sign(tokens[token].Low);
+                (result, precision[s]) = (scale * numbers[token], Off(low));
+            }
+            if (Whole(result) is not { } value) return null;
             values[s] = value; free.Remove(token);
-            precision[s] = Within((stat.Max - (double)stat.Min) / (tokens[token].High - tokens[token].Low));
         }
         // A fixed number that is not the game's: a catalyst or a server's mod raised it.
         for (int s = 0; s < values.Length; s++)
@@ -255,11 +266,11 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
             double scale = unit is { } known ? known.Per * Math.Sign(mod.Stats[only].Min) * Math.Sign(tokens[last].Low) : mod.Stats[only].Min / tokens[last].Low;
             // The same as before: the number is of something else, or too close to tell.
             if (Whole(scale * numbers[last]) is { } value && value != mod.Stats[only].Min)
-            { values[only] = value; free.Remove(last); precision[only] = Math.Max(Within(scale), unit is { Per: > 1 } rounded ? rounded.Per * rounded.Near : 0); }
+            { values[only] = value; free.Remove(last); precision[only] = unit is { Per: > 1 } larger ? Off(larger) : Within(scale); }
         }
         // Or still the game's number, in other units: 1.6% for a leech of 160.
         else if (left is [var same] && free.Where(i => tokens[i].Low == tokens[i].High).ToArray() is [var number] && !Changed(number) && tokens[number].Low != 0
-            && InUnits(same, number)) { values[same] = mod.Stats[same].Min; free.Remove(number); }
+            && Unit(mod.Stats[same], tokens[number].Low) is { Per: > 1 } own) { values[same] = mod.Stats[same].Min; free.Remove(number); precision[same] = Off(own); }
         int[] untold = [.. Enumerable.Range(0, values.Length).Where(s => values[s] is null)];
         foreach (int s in untold) values[s] = mod.Stats[s].Min;
         return ([.. values.Select(v => v!.Value)], [.. free.Where(i => tokens[i].Low == tokens[i].High && Changed(i)).Select(i => (numbers[i], tokens[i].Low))], untold,

@@ -1031,33 +1031,34 @@ local function usualBase(text)
 	return plain((text:gsub("%b{}", ""):gsub(" %(.+%)$", "")))
 end
 
--- The bases a text names.
+-- The bases a text names, how it has them, and the line of the last one. Some say where they are from first.
 local function basesOf(raw)
-	local found, line = { }, 0
+	local found, texts, line, last = { }, { }, 0, 0
 	for text in raw:gmatch("[^\n]+") do
 		line = line + 1
-		if line > 1 then
-			if text:gsub("%b{}", ""):find(":", 1, true) or #found > 0 and text:sub(1, 1) ~= "{" then break end
-			t_insert(found, (text:gsub("%b{}", "")))
+		local name = text:gsub("%b{}", "")
+		if line > 1 and (#found > 0 or not name:match("^%u[%a ]+: ")) then
+			if name:find(":", 1, true) or #found > 0 and text:sub(1, 1) ~= "{" then break end
+			t_insert(found, name)
+			t_insert(texts, text)
+			last = line
 			-- The only one is for all variants.
 			if text:sub(1, 1) ~= "{" then break end
 		end
 	end
-	return found
+	return found, texts, last
 end
 
 -- Those it has today, as the server names them. The others are of versions from before a patch.
 local function currentBases(raw)
-	local names, found, seen, line = { }, { }, { }, 0
+	local names, found, seen = { }, { }, { }
 	for name in raw:gmatch("\nVariant: ([^\n]+)") do t_insert(names, name) end
-	local count = #basesOf(raw)
-	for text in raw:gmatch("[^\n]+") do
-		line = line + 1
-		if line > count + 1 then break end
+	local _, texts = basesOf(raw)
+	for _, text in ipairs(texts) do
 		local variants, current = text:match("{variant:([%d,]+)}"), false
 		for id in (variants or ""):gmatch("%d+") do current = current or not (names[tonumber(id)] or ""):match("Pre %d") end
 		local base = usualBase(text)
-		if line > 1 and (current or not variants) and not seen[base] then
+		if (current or not variants) and not seen[base] then
 			seen[base] = true
 			t_insert(found, base)
 		end
@@ -1089,9 +1090,11 @@ end
 -- and what a mod added.
 local function updateUnique(entry, old, base, implicits, mods)
 	local before, inImplicits, body, left = { }, { }, { }, nil
+	local _, _, lastBase = basesOf(old)
+	lastBase = m_max(lastBase, 1)
 	for line in old:gmatch("%s*([^\n]+)") do
 		-- Helmets and some others have no such line, as they have no implicits.
-		if left == nil and #before > #basesOf(old) and not line:match("^%u[%a ]+: ") and not line:match("^Requires ") and not line:match("^%a+ Item$") then left = 0 end
+		if left == nil and #before >= lastBase and not line:match("^%u[%a ]+: ") and not line:match("^Requires ") and not line:match("^%a+ Item$") then left = 0 end
 		if left == nil then
 			left = tonumber(line:match("^Implicits: (%d+)"))
 			if not left then t_insert(before, line) end
@@ -1134,7 +1137,8 @@ local function updateUnique(entry, old, base, implicits, mods)
 		end
 		return added
 	end
-	if #basesOf(old) == 1 then before[2] = base.name end
+	local named, _, baseLine = basesOf(old)
+	if #named == 1 then before[baseLine] = base.name end
 	if not entry.corruptedImplicit then
 		local fresh, unknown = { }, false
 		for _, mod in ipairs(implicits) do
@@ -1381,21 +1385,32 @@ function M:PatchUniques(data)
 			end
 		else
 			-- With more than one of the name, here and beside evryBuild's own, only the one on the base that is meant.
-			new = own[bases[1]]
+			new = bases[1] and own[bases[1]]
 			if not new and counts[name] == 1 then _, new = next(own) end
 			-- Where the changed one stands beside it, this is still the game's.
-			if not new or isOwn and beside[name.."|"..bases[1]] then return raw end
+			if not new or isOwn and bases[1] and beside[name.."|"..bases[1]] then return raw end
 		end
 		local levelled = raw:gsub("\nLevelReq: %d+", ""):gsub("\nRequires Level:? %d+[^\n]*", "")
 		-- Below all of its bases, which are read up to the first line that is something else.
-		levelled = levelled:gsub("^(%s*[^\n]+\n"..("[^\n]+\n"):rep(m_max(#basesOf(levelled), 1))..")", "%1LevelReq: "..new.."\n", 1)
+		local _, _, last = basesOf(levelled)
+		local lines = { }
+		for line in levelled:gmatch("[^\n]+") do
+			t_insert(lines, line)
+			if #lines == m_max(last, 1) then t_insert(lines, "LevelReq: "..new) end
+		end
+		levelled = t_concat(lines, "\n").."\n"
 		baseOf[levelled] = baseOf[raw]
 		return levelled
 	end
-	for name in pairs(levels) do
-		for _, one in ipairs(places[name] or { }) do one.list[one.index] = level(one.list[one.index], true) end
+	-- Each by itself, as in "each".
+	local function put(list, index, isOwn)
+		local ok, raw = pcall(level, list[index], isOwn)
+		if ok then list[index] = raw else ConPrintf("Modded data: the level of %s: %s", tostring(uniqueHeader(list[index])), tostring(raw)) end
 	end
-	for i, raw in ipairs(added) do added[i] = level(raw) end
+	for name in pairs(levels) do
+		for _, one in ipairs(places[name] or { }) do put(one.list, one.index, true) end
+	end
+	for i = 1, #added do put(added, i) end
 	local gone = { }
 	for _, id in ipairs(removed("uniques")) do
 		local name, base = plain(id):match("^(.-)|(.+)$")

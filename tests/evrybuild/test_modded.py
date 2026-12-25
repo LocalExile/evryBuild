@@ -794,6 +794,34 @@ for _, count in ipairs({ 1, #bases }) do
 		result.some[kind..count] = textsOf(fake.uniques, "Precursor's Emblem")
 	end
 end
+-- Every unique of the game by its own base, and one that nobody would write.
+local all, sources, long = { }, { ring = { "Zed\nIron Ring\n" } }, { "Long", ("{variant:1}Iron Ring\n"):rep(300) }
+for list, uniques in pairs(data.uniques) do if type(uniques) == "table" and list ~= "race" and list ~= "modded" then sources[list] = copyTable(uniques) end end
+table.insert(sources.ring, table.concat(long, "\n"))
+all.Zed, all.Long = { name = "Zed", base = "Iron Ring", level = 91 }, { name = "Long", base = "Iron Ring", level = 91 }
+local titles = { }
+for _, uniques in pairs(sources) do for _, raw in pairs(uniques) do
+	local title = raw:match("^%s*([^\n]+)")
+	for line in raw:gmatch("\n([^\n]+)") do
+		local base = line:gsub("%b{}", "")
+		if data.itemBases[base] then table.insert(titles, title); all[title..base] = { name = title, base = (base:gsub(" %(.+%)$", "")), level = 91 } end
+	end
+end end
+moddedData.changed, moddedData.removed = { uniqueLevels = all }, { }
+local swept = setmetatable({ uniques = sources }, { __index = data })
+moddedData:PatchUniques(swept)
+result.swept = { count = 0, missed = { } }
+for _, uniques in pairs(sources) do for _, raw in pairs(uniques) do
+	local title = raw:match("^%s*([^\n]+)")
+	-- Not Forbidden Flame and Flesh, which are made from the tree and start with their rarity.
+	if (isValueInArray(titles, title) or title == "Long") and title ~= "Rarity: UNIQUE" then
+		result.swept.count = result.swept.count + 1
+		local _, times = raw:gsub("\nLevelReq: 91\n", "")
+		if times ~= 1 then table.insert(result.swept.missed, title) end
+	end
+end end
+result.header = { }
+for _, raw in pairs(sources.helmet) do if raw:match("^%s*Gorgon's Gaze\n") then result.header = { raw:match("Regicide Mask\nLevelReq: 91\n") ~= nil, basesFrom(raw)[2] } end end
 moddedData.changed, moddedData.removed = changed, gone
 local form, node = tree.clusterNodeMap["Fan the Flames"], tree.nodes[45128]
 result.form = { form.name, form.isNotable == true, node.name, node.isNotable == true, form.sd[1], form.sd ~= node.sd, form.modList ~= node.modList, form.modKey == node.modKey, next(form.out) == nil and form.out ~= node.out }
@@ -1060,6 +1088,11 @@ class Modded(unittest.TestCase):
         self.assertEqual([['Imbued Wand, Kinetic Wand', 66]], several['Moonsorrow'])
         self.assertIs(True, self.edges['below'])
         self.assertEqual([['Clutching Talisman, Shield Crab Talisman', 13]], several['Blightwell'])
+
+    def test_every_unique_takes_a_level(self):
+        self.assertGreater(self.edges['swept']['count'], 1200)
+        self.assertEqual([], self.edges['swept']['missed'] or [])
+        self.assertEqual([True, 91], self.edges['header'])
 
     def test_a_unique_that_the_server_has_for_each_base_changes_when_all_of_them_do(self):
         self.assertEqual({'changed1': [[ALL_EMBLEMS, 49]], 'changed5': [[ALL_EMBLEMS, 12]], 'removed1': [[ALL_EMBLEMS, 49]], 'removed5': []},

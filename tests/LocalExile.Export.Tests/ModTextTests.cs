@@ -81,6 +81,7 @@ public sealed class ModTextTests : IDisposable
             Row(38, "ManaLoss", 3, 1, (8, -20, -20)),
             Row(39, "PercentLife", 3, 1, (12, 100, 100), (5, 7, 7)),
             Row(40, "Many", 3, 1, (5, 1, 1)),
+            Row(42, "ManaRange", 3, 1, (8, 196, 240)),
             Row(41, "OnlyPercent", 3, 1, (12, 100, 100)),
         }));
         mods = new ModCatalog(folder);
@@ -120,6 +121,7 @@ public sealed class ModTextTests : IDisposable
         ["SlowMana"] = ["Regenerate 0.3 slow Mana"],
         ["ManaLoss"] = ["Lose 0.3 Mana"],
         ["PercentLife"] = ["Regenerate 1.67% of Life, with 3 Uses"],
+        ["ManaRange"] = ["Regenerate (3.3-4) ranged Mana"],
         ["OnlyPercent"] = ["Regenerate 1.67% of slow Life"],
         ["Many"] = [.. Enumerable.Repeat("+1 to Many", 20)],
         ["Twice"] = ["+(40-50) to Both", "+(60-70) to Both"],
@@ -272,6 +274,10 @@ public sealed class ModTextTests : IDisposable
     [InlineData("SlowMana", "Regenerate 3.3 slow Mana", 200)]
     [InlineData("SlowMana", "Regenerate 166.7 slow Mana", 10000)]
     [InlineData("ManaLoss", "Lose 3.3 Mana", -200)]
+    [InlineData("SlowMana", "Regenerate 0.3 slow Mana", 18)] // looks the same as the game's 20
+    [InlineData("ManaRange", "Regenerate 8 ranged Mana", 480)]
+    [InlineData("ManaRange", "Regenerate 0.5 ranged Mana", 30)]
+    [InlineData("ManaRange", "Regenerate 3.5 ranged Mana", 210)]
     [InlineData("SoulEater", "Gain Soul Eater for 30 seconds", 30000)]
     public void A_small_number_that_is_rounded_still_fits_a_large_change(string id, string line, int value)
     {
