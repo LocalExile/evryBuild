@@ -68,6 +68,7 @@ public sealed class ModTextTests : IDisposable
             Row(28, "Sixty", 3, 1, (4, 320, 320), (5, 7, 7)),
             Row(29, "Rage", 3, 1, (4, 500, 500), (5, 7, 7)),
             Row(30, "Twice", 3, 1, (5, 40, 50), (4, 60, 70)),
+            Row(32, "Three", 3, 1, (0, 9, 9), (2, 4, 4), (5, 8, 8)),
             Row(31, "Chance", 3, 1, (6, 100, 100), (5, 7, 7)),
         }));
         mods = new ModCatalog(folder);
@@ -98,6 +99,7 @@ public sealed class ModTextTests : IDisposable
         ["Fort"] = ["+3 to Fortification, with 2 Uses"],
         ["Sixty"] = ["Regenerate 5.3 Mana, with 3 Uses"],
         ["Rage"] = ["Gain 1 Rage, with 3 Uses"],
+        ["Three"] = ["+9 to Armour", "+4 to maximum Energy Shield", "+8 to Life"],
         ["Chance"] = ["Explode for 10%, with 3 Uses"],
         ["Twice"] = ["+(40-50) to Both", "+(60-70) to Both"],
         ["OldLeech"] = ["2% of Old Damage Leeched"],
@@ -220,6 +222,11 @@ public sealed class ModTextTests : IDisposable
         ModText.Line[] both = [.. new[] { 41, 62, 43 }.Select(n => new ModText.Line(ModSection.Explicit, $"+{n} to Both"))];
         Assert.Equal([(0, 1), (0, 2), (1, 2)], Text.Readings(mods.ById("Twice")!, ModSection.Explicit, both).Select(r => (r.Lines[0], r.Lines[1])));
         Assert.Empty(Text.Readings(mods.ById("LocalHybrid")!, ModSection.Implicit, Lines(1)));
+        // Too few lines for one of the texts: the choices for the others are not gone through.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Empty(Text.Readings(mods.ById("Three")!, ModSection.Explicit, Lines(40000)));
+        Assert.Empty(Text.Readings(mods.ById("Twice")!, ModSection.Explicit, both[..1]));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), clock.Elapsed.ToString());
     }
 
     [Theory]

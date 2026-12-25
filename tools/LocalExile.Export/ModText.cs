@@ -106,6 +106,8 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         var entry = new Entry(mod.Id, texts);
         string[] wordings = [.. texts.Select(Wording)];
         int[][] places = [.. wordings.Select(w => Enumerable.Range(0, lines.Count).Where(i => lines[i].Section == section && Wording(lines[i].Text) == w).ToArray())];
+        // Without a line for each text there is nothing to choose.
+        if (Enumerable.Range(0, wordings.Length).Any(i => places[i].Length < wordings.Count(w => w == wordings[i]))) yield break;
         var chosen = new int[wordings.Length];
         foreach (bool _ in Choices(0).Take(MostReadings))
             if (Read(entry, mod, section, [.. chosen], lines) is { } found) yield return new(found.Values, found.Precision, found.Untold, found.Lines);

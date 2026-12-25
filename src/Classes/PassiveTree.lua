@@ -636,7 +636,7 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 		local map = name and (node.type == "Keystone" and self.keystoneMap or node.ascendancyName and self.ascendancyMap or node.type == "Notable" and self.notableMap)
 		if map and not map[name:lower()] and map[node.dn:lower()] == node then
 			map[name:lower()] = node
-			if node.type == "Keystone" then map[name] = map[name] or node end
+			if node.type == "Keystone" then map[name] = node end
 		end
 	end
 	-- What a keystone does is looked up by its name. One that isn't a keystone on the tree still is one in a cluster jewel.

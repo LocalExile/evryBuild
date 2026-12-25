@@ -737,6 +737,7 @@ moddedData.PatchTree = function(self, read)
 	-- Part of an ascendancy now, and a keystone that has a cluster jewel's name in other capitals.
 	local notable = read.nodes[45128]
 	notable.ascendancyName, notable.isMultipleChoice, notable.isMultipleChoiceOption, notable.isAscendancyStart = "Necromancer", true, true, true
+	notable.masteryEffects = { }
 	read.nodes[31961].name = "DISCIPLE OF KITAVA"
 end
 local ok, linked = pcall(function() return new("PassiveTree"):PassiveTree(moddedData.version) end)
@@ -744,7 +745,7 @@ moddedData.PatchTree = patch
 result.start = { tree.nodes[54447].type, ok or tostring(linked), ok and isValueInArray(linked.nodes[54447].linkedId, 99999) == nil and isValueInArray(linked.nodes[54447].linkedId, 99998) == nil, ok and #linked.nodes[54447].linkedId > 0 }
 if ok then
 	local form, map = linked.clusterNodeMap["Fan the Flames"], linked.keystoneMap
-	result.flags = { linked.nodes[45128].ascendancyName, tostring(form.ascendancyName), tostring(form.isMultipleChoice), tostring(form.isMultipleChoiceOption), tostring(form.isAscendancyStart) }
+	result.flags = { linked.nodes[45128].ascendancyName, tostring(form.ascendancyName), tostring(form.isMultipleChoice), tostring(form.isMultipleChoiceOption), tostring(form.isAscendancyStart), tostring(form.masteryEffects) }
 	result.capitals = { map["Disciple of Kitava"] == linked.clusterNodeMap["Disciple of Kitava"], map["DISCIPLE OF KITAVA"] == linked.nodes[31961], map["disciple of kitava"] == linked.nodes[31961] }
 end
 result.emblems = { }
@@ -795,7 +796,12 @@ end
 -- What is calculated from a duration when there is none, or a cooldown of nothing.
 local function finite(value) return type(value) == "number" and value == value and math.abs(value) < math.huge end
 local function calculate(gems, part, source, ...)
-	newBuild(); build.skillsTab:PasteSocketGroup("Slot: Body Armour\n"..gems); build.mainSocketGroup = 1
+	newBuild()
+	if gems:find("Explosive Arrow", 1, true) then
+		local bow = new("Item"):Item("Rarity: NORMAL\nShort Bow")
+		build.itemsTab:AddItem(bow); build.itemsTab.slots["Weapon 1"]:SetSelItemId(bow.id)
+	end
+	build.skillsTab:PasteSocketGroup("Slot: Body Armour\n"..gems); build.mainSocketGroup = 1
 	build.skillsTab.socketGroupList[1].gemList[1].skillPart = part
 	build.configTab.input.doomBlastSource = source
 	for _, mod in ipairs({ ... }) do build.configTab.modList:NewMod(mod[1], mod[2], mod[3], "Test") end
@@ -806,7 +812,7 @@ local none, bad = { "Duration", "BASE", -1000 }, { }
 result.stages, result.bad = { }, bad
 local function check(name, tab)
 	for _, env in ipairs({ tab.mainEnv, tab.calcsEnv }) do
-		for key, value in pairs(env.player.output) do if type(value) == "number" and (value ~= value or key == "AverageActiveTraps" and not finite(value)) then table.insert(bad, name.." "..key) end end
+		for key, value in pairs(env.player.output) do if type(value) == "number" and (value ~= value or (key == "AverageActiveTraps" or key == "HitSpeed" or key == "TotalDPS") and not finite(value)) then table.insert(bad, name.." "..key) end end
 		for _, mod in ipairs(env.player.mainSkill.skillModList) do if type(mod.value) == "number" and not finite(mod.value) then table.insert(bad, name.." mod "..mod.name) end end
 	end
 end
@@ -827,6 +833,12 @@ for _, name in ipairs({ "Flamethrower Trap", "Flamethrower Trap of Stability", "
 	check(name, calculate(name.." 20/0  1\n", 1, nil, { "CooldownRecovery", "OVERRIDE", 0 }))
 end
 result.cry = calculate("Intimidating Cry 20/0  1\n", nil, nil, none).mainOutput.WarcryEffectMod
+result.arrow = { }
+for part = 1, 2 do
+	local tab = calculate("Explosive Arrow 20/0  1\n", part, nil, none)
+	check("Explosive Arrow "..part, tab)
+	result.arrow[part] = tab.mainOutput.TotalDPS > 0 and tab.mainOutput.HitSpeed
+end
 result.doom = { }
 for i, mod in ipairs({ none, { "Duration", "BASE", 0 } }) do
 	local tab = calculate("Despair 20/0  1\nImpending Doom 20/0  1\n", nil, "expiration", mod)
@@ -1001,7 +1013,7 @@ class Modded(unittest.TestCase):
         self.assertNotIn([False, '55'], self.edges['emblems'])
 
     def test_a_cluster_jewels_notable_is_in_no_ascendancy_and_a_name_in_other_capitals_stays(self):
-        self.assertEqual(['Necromancer', 'nil', 'nil', 'nil', 'nil'], self.edges['flags'])
+        self.assertEqual(['Necromancer', 'nil', 'nil', 'nil', 'nil', 'nil'], self.edges['flags'])
         self.assertEqual([True, True, True], self.edges['capitals'])
 
     def test_what_is_counted_from_a_duration_that_is_gone(self):
@@ -1010,6 +1022,7 @@ class Modded(unittest.TestCase):
         self.assertEqual(0, self.edges['cry'])
         # Two brands, with what is left when one ends and without it.
         self.assertEqual([200, 100, 100], self.edges['brand'])
+        for speed in self.edges['arrow']: self.assertAlmostEqual(1 / 0.033, speed)
         for one in self.edges['doom']:
             self.assertEqual(['Doom Blast', True], one[:2])
             self.assertIn('source curse duration', one[2]); self.assertNotRegex(one[2], r'inf|nan|1 / 0\.00')

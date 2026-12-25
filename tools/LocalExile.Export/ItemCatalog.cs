@@ -34,7 +34,7 @@ sealed class ItemCatalog
         return found with { Mod = new(found.Mod.Section, own.Hash, values), Astray = [.. found.Astray.Where(n => !changed.Any(i => Says(n, game.Stats[i], own.Stats[i])))] };
     }
 
-    /// <summary>Whether a number that was the game's value of a stat is now the server's, in whatever units.</summary>
+    /// <summary>Whether a number that was the game's value of a stat is now the server's, in a unit the game shows it in.</summary>
     static bool Says((double Now, double Was) number, ModCatalog.ModStat was, ModCatalog.ModStat now)
     {
         if (ModText.Unit(was, number.Was) is not { } unit) return false;
