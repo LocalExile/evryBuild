@@ -1390,7 +1390,7 @@ function M:PatchUniques(data)
 			-- Where the changed one stands beside it, this is still the game's.
 			if not new or isOwn and bases[1] and beside[name.."|"..bases[1]] then return raw end
 		end
-		local levelled = raw:gsub("\nLevelReq: %d+", ""):gsub("\nRequires Level:? %d+[^\n]*", "")
+		local levelled = raw:gsub("\n%s*LevelReq: %d+", ""):gsub("\n%s*Requires Level:? %d+[^\n]*", "")
 		-- Below all of its bases, which are read up to the first line that is something else.
 		local _, _, last = basesOf(levelled)
 		local lines = { }

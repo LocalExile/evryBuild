@@ -279,12 +279,25 @@ public sealed class ModTextTests : IDisposable
     [InlineData("ManaRange", "Regenerate 0.5 ranged Mana", 30)]
     [InlineData("ManaRange", "Regenerate 3.5 ranged Mana", 210)]
     [InlineData("SoulEater", "Gain Soul Eater for 30 seconds", 30000)]
+    [InlineData("ManaLeech", "0.6% of Damage Leeched as Mana", 60)]
     public void A_small_number_that_is_rounded_still_fits_a_large_change(string id, string line, int value)
     {
         var text = Assert.Single(Text.Readings(mods.ById(id)!, ModSection.Explicit, [new(ModSection.Explicit, line)]));
         Assert.Empty(text.Untold);
         Assert.InRange(value, text.Values[0] - text.Precision[0], text.Values[0] + text.Precision[0]);
         Assert.InRange(text.Precision[0], 0, 100);
+    }
+
+    [Theory]
+    [InlineData("ManaLeech", "0.6% of Damage Leeched as Mana", 61)] // would be 0.61
+    [InlineData("ManaLeech", "0.7% of Damage Leeched as Mana", 71)]
+    [InlineData("SlowMana", "Regenerate 0.3 slow Mana", 24)] // 0.4
+    [InlineData("SlowMana", "Regenerate 3.3 slow Mana", 204)] // 3.4
+    [InlineData("SoulEater", "Gain Soul Eater for 20 seconds", 20050)]
+    public void A_number_does_not_fit_what_would_look_different(string id, string line, int value)
+    {
+        var text = Assert.Single(Text.Readings(mods.ById(id)!, ModSection.Explicit, [new(ModSection.Explicit, line)]));
+        Assert.NotInRange(value, text.Values[0] - text.Precision[0], text.Values[0] + text.Precision[0]);
     }
 
     [Theory]

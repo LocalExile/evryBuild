@@ -816,8 +816,8 @@ for _, uniques in pairs(sources) do for _, raw in pairs(uniques) do
 	-- Not Forbidden Flame and Flesh, which are made from the tree and start with their rarity.
 	if (isValueInArray(titles, title) or title == "Long") and title ~= "Rarity: UNIQUE" then
 		result.swept.count = result.swept.count + 1
-		local _, times = raw:gsub("\nLevelReq: 91\n", "")
-		if times ~= 1 then table.insert(result.swept.missed, title) end
+		local _, times = raw:gsub("LevelReq: ", "")
+		if times ~= 1 or basesFrom(raw)[2] ~= 91 then table.insert(result.swept.missed, title) end
 	end
 end end
 result.header = { }
