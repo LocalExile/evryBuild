@@ -2161,7 +2161,7 @@ do
 		-- Convert normal attributes to Omni attributes
 		if self.calcsTab.mainEnv.modDB:Flag(nil, "OmniscienceRequirements") then
 			local omniSatisfy = self.calcsTab.mainEnv.modDB:Sum("INC", nil, "OmniAttributeRequirements")
-			local highestAttribute = m_max(str or 0, dex or 0, int or 0)
+			local highestAttribute = m_max(0, str or 0, dex or 0, int or 0)
 			local omni = omniSatisfy > 0 and math.floor(highestAttribute * (100/omniSatisfy)) or 0
 			local has = self.calcsTab.mainOutput.Omni or 0
 			if omni and (omni > 0 or omni > has) then

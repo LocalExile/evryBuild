@@ -82,6 +82,12 @@ public sealed class ModTextTests : IDisposable
             Row(39, "PercentLife", 3, 1, (12, 100, 100), (5, 7, 7)),
             Row(40, "Many", 3, 1, (5, 1, 1)),
             Row(42, "ManaRange", 3, 1, (8, 196, 240)),
+            // Their texts are the bundled ones.
+            Row(44, "BaseManaRegenerationInfluence1_____", 1, 1, (12, 18, 18)),
+            Row(45, "OnslaughtWhenHitNewEssence1", 1, 1, (10, 6000, 6000)),
+            Row(46, "DelveRingFireLeech1", 1, 1, (9, 20, 20)),
+            Row(47, "ConsecratedGroundStationaryInfluenceMaven", 1, 1, (10, 1000, 1000)),
+            Row(43, "Focus", 3, 1, (4, 1, 1), (10, 4000, 4000)),
             Row(41, "OnlyPercent", 3, 1, (12, 100, 100)),
         }));
         mods = new ModCatalog(folder);
@@ -122,6 +128,7 @@ public sealed class ModTextTests : IDisposable
         ["ManaLoss"] = ["Lose 0.3 Mana"],
         ["PercentLife"] = ["Regenerate 1.67% of Life, with 3 Uses"],
         ["ManaRange"] = ["Regenerate (3.3-4) ranged Mana"],
+        ["Focus"] = ["Shock for 4 seconds on Focus"],
         ["OnlyPercent"] = ["Regenerate 1.67% of slow Life"],
         ["Many"] = [.. Enumerable.Repeat("+1 to Many", 20)],
         ["Twice"] = ["+(40-50) to Both", "+(60-70) to Both"],
@@ -289,15 +296,62 @@ public sealed class ModTextTests : IDisposable
     }
 
     [Theory]
-    [InlineData("ManaLeech", "0.6% of Damage Leeched as Mana", 61)] // would be 0.61
-    [InlineData("ManaLeech", "0.7% of Damage Leeched as Mana", 71)]
-    [InlineData("SlowMana", "Regenerate 0.3 slow Mana", 24)] // 0.4
-    [InlineData("SlowMana", "Regenerate 3.3 slow Mana", 204)] // 3.4
-    [InlineData("SoulEater", "Gain Soul Eater for 20 seconds", 20050)]
-    public void A_number_does_not_fit_what_would_look_different(string id, string line, int value)
+    [InlineData("life_leech_from_any_damage_permyriad", 60, 0.6, true)]
+    [InlineData("life_leech_from_any_damage_permyriad", 61, 0.6, false)]
+    [InlineData("life_leech_from_any_damage_permyriad", -61, 0.61, true)]
+    [InlineData("base_mana_regeneration_rate_per_minute", 18, 0.3, true)]
+    [InlineData("base_mana_regeneration_rate_per_minute", 20, 0.3, true)]
+    [InlineData("base_mana_regeneration_rate_per_minute", 21, 0.3, false)] // 0.35 is shown as 0.4
+    [InlineData("base_mana_regeneration_rate_per_minute", 315, 5.3, true)]
+    [InlineData("base_mana_regeneration_rate_per_minute", 321, 5.3, false)]
+    [InlineData("adrenaline_on_vaal_skill_use_duration_ms", 6822, 6.82, true)] // as on a crafted item
+    [InlineData("adrenaline_on_vaal_skill_use_duration_ms", 6822, 6.822, true)]
+    [InlineData("adrenaline_on_vaal_skill_use_duration_ms", 20050, 20, false)]
+    [InlineData("life", 40, 4, false)]
+    public void Only_the_number_that_is_shown_for_a_value_is_its_own(string stat, int value, double number, bool shows) =>
+        Assert.Equal(shows, ModText.Shows(stat, value, number));
+
+    [Theory]
+    [InlineData("BaseManaRegenerationInfluence1_____", "20", 20, "0.33", true)]
+    [InlineData("BaseManaRegenerationInfluence1_____", "24", 24, "0.3", false)]
+    [InlineData("BaseManaRegenerationInfluence1_____", "18,27", 25, "0.5", true)] // a roll: 0.45 of 0.3 to 0.5
+    [InlineData("BaseManaRegenerationInfluence1_____", "9,18", 14, "0.3", true)]
+    [InlineData("OnslaughtWhenHitNewEssence1", "6822", 6822, "6.82", true)]
+    [InlineData("OnslaughtWhenHitNewEssence1", "6822", 6822, "6", false)]
+    [InlineData("DelveRingFireLeech1", "25", 25, "0.25", true)]
+    [InlineData("DelveRingFireLeech1", "25", 25, "0.2", false)] // still the game's
+    public void An_affix_shows_the_servers_value_or_not(string id, string stat, int value, string number, bool shows)
     {
-        var text = Assert.Single(Text.Readings(mods.ById(id)!, ModSection.Explicit, [new(ModSection.Explicit, line)]));
-        Assert.NotInRange(value, text.Values[0] - text.Precision[0], text.Values[0] + text.Precision[0]);
+        using var bundled = typeof(ModText).Assembly.GetManifestResourceStream("mod-text.json")!;
+        string text = JsonSerializer.Deserialize<Dictionary<string, string[]>>(bundled)![id].Single();
+        Assert.Equal(shows, ShowsAffix(id, stat, value, new System.Text.RegularExpressions.Regex(@"\d+(\.\d+)?").Replace(text, number, 1)));
+    }
+
+    [Theory]
+    [InlineData("Effects of Consecrated Ground you create Linger for 2 seconds", true)] // the game's is "1 second"
+    [InlineData("Effects of Consecrated Ground you create Linger for 3 seconds", false)]
+    public void An_affix_whose_wording_changes_with_its_number_shows_it(string line, bool shows) =>
+        Assert.Equal(shows, ShowsAffix("ConsecratedGroundStationaryInfluenceMaven", "2000", 2000, line));
+
+    bool ShowsAffix(string id, string stat, int value, string line)
+    {
+        string data = Directory.CreateDirectory(Path.Combine(folder, "mods", "evrybuildsync")).FullName;
+        var game = mods.ById(id)!;
+        File.WriteAllText(Path.Combine(data, "modded.json"),
+            """{"format":1,"changed":{"modifiers":{"ID":{"hash":HASH,"name":"","domain":1,"type":1,"level":1,"group":"","stats":[["STAT",VALUE]]}}}}"""
+                .Replace("ID", id).Replace("HASH", game.Hash.ToString()).Replace("STAT", game.Stats[0].Id).Replace("VALUE", stat));
+        ItemMod[] affixes = [new(ModSection.Explicit, game.Hash, [value])];
+        return PathOfBuildingItems.Shows([new(ModSection.Explicit, line)], id, [value], affixes, new ItemCatalog(folder, ModdedMods.Load(folder)));
+    }
+
+    [Fact]
+    public void A_number_in_the_units_of_one_of_several_stats_is_of_that_one()
+    {
+        var found = Assert.Single(Resolve(Ring, Rare, "Shock for 8 seconds on Focus"));
+        Assert.Equal([1, 8000], found.Mod.Values);
+        Assert.False(found.Lost);
+        var text = Assert.Single(Text.Readings(mods.ById("Focus")!, ModSection.Explicit, [new(ModSection.Explicit, "Shock for 4 seconds on Focus")]));
+        Assert.Equal([null, 4.0], text.Shown);
     }
 
     [Theory]

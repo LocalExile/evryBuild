@@ -604,7 +604,7 @@ static class PathOfBuildingItems
     static readonly Regex OwnEffect = new(@"^Has an effect of its own \((.+)\)$", RegexOptions.CultureInvariant);
 
     /// <summary>Whether the lines of an item's affixes have these values of one of them. A line that several affixes have shows their sum.</summary>
-    static bool Shows(List<ModText.Line> lines, string id, IReadOnlyList<int> values, ItemMod[] affixes, ItemCatalog catalog)
+    internal static bool Shows(List<ModText.Line> lines, string id, IReadOnlyList<int> values, ItemMod[] affixes, ItemCatalog catalog)
     {
         if (catalog.Mods.ById(id) is { } own && catalog.GameMods.ById(id) is { } game && catalog.Modded?.Keeps(game) == true && own.Stats.Count == game.Stats.Count)
         {
@@ -618,7 +618,9 @@ static class PathOfBuildingItems
         }
         // The game's text doesn't have it: all there is to go by is the numbers.
         var shown = lines.SelectMany(l => ModText.Numbers(l.Text)).Select(Math.Abs).ToHashSet();
-        return values.All(v => Math.Abs((long)v) <= 1 || shown.Contains(Math.Abs((double)v)));
+        var stats = catalog.Mods.ById(id)?.Stats;
+        return Enumerable.Range(0, values.Count).All(i => Math.Abs((long)values[i]) <= 1 || shown.Contains(Math.Abs((double)values[i]))
+            || i < stats?.Count && shown.Any(n => ModText.Shows(stats[i].Id, values[i], n)));
 
         bool Fits(ModText.Reading text)
         {
@@ -626,6 +628,10 @@ static class PathOfBuildingItems
             return Enumerable.Range(0, values.Count).All(i =>
             {
                 if (text.Untold.Contains(i)) return Math.Abs((long)values[i]) <= 1 || own.Stats[i] == game.Stats[i] || numbers.Contains(Math.Abs((double)values[i]));
+                // One fixed number has to be the one shown for it. A roll is rounded more than once, as is a sum.
+                if (text.Shown[i] is { } number && own.Stats[i].Min == own.Stats[i].Max
+                    && affixes.Count(m => catalog.Mods.ByHash(m.Hash)?.Stats.Any(s => s.Id == own.Stats[i].Id) == true) <= 1)
+                    return ModText.Shows(own.Stats[i].Id, values[i], number);
                 long sum = affixes.Sum(m => catalog.Mods.ByHash(m.Hash) is { } other ? other.Stats.Zip(m.Values).Where(v => v.First.Id == own.Stats[i].Id).Sum(v => (long)v.Second) : 0);
                 return Math.Min(Math.Abs(text.Values[i] - (long)values[i]), Math.Abs(text.Values[i] - sum)) <= text.Precision[i];
             });

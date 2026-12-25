@@ -803,7 +803,7 @@ local titles = { }
 for _, uniques in pairs(sources) do for _, raw in pairs(uniques) do
 	local title = raw:match("^%s*([^\n]+)")
 	for line in raw:gmatch("\n([^\n]+)") do
-		local base = line:gsub("%b{}", "")
+		local base = line:gsub("%b{}", ""):match("^%s*(.*)$")
 		if data.itemBases[base] then table.insert(titles, title); all[title..base] = { name = title, base = (base:gsub(" %(.+%)$", "")), level = 91 } end
 	end
 end end
