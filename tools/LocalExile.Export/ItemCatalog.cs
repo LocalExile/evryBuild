@@ -37,7 +37,8 @@ sealed class ItemCatalog
     /// <summary>Whether a number that was the game's value of a stat is now the server's, in whatever units.</summary>
     static bool Says((double Now, double Was) number, ModCatalog.ModStat was, ModCatalog.ModStat now)
     {
-        double scale = was.Min != 0 && number.Was != 0 ? number.Was / was.Min : 1, near = Math.Abs(Math.Abs(scale) - 1) < 1e-6 ? 1e-6 : 0.051;
+        if (ModText.Unit(was, number.Was) is not { } unit) return false;
+        double scale = Math.Sign(number.Was) * Math.Sign(was.Min) / unit, near = unit == 1 ? 1e-6 : 0.051;
         double low = now.Min * scale, high = now.Max * scale;
         return number.Now >= Math.Min(low, high) - near && number.Now <= Math.Max(low, high) + near;
     }

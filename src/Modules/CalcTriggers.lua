@@ -605,9 +605,11 @@ local function defaultTriggerHandler(env, config)
 				output.TriggerRateCap = 1 / actionCooldownTickRounded
 			end
 			if config.triggerName == "Doom Blast" and env.build.configTab.input["doomBlastSource"] == "expiration" then
-				local expirationRate = 1 / GlobalCache.cachedData[env.mode][uuid].Env.player.output.Duration
+				-- Without a duration it is over within a server tick.
+				local curseDuration = m_max(GlobalCache.cachedData[env.mode][uuid].Env.player.output.Duration or 0, data.misc.ServerTickTime)
+				local expirationRate = 1 / curseDuration
 				if breakdown and breakdown.EffectiveSourceRate then
-						breakdown.EffectiveSourceRate[1] = s_format("1 / %.2f ^8(source curse duration)", GlobalCache.cachedData[env.mode][uuid].Env.player.output.Duration)
+						breakdown.EffectiveSourceRate[1] = s_format("1 / %.2f ^8(source curse duration)", curseDuration)
 				end
 				if expirationRate > trigRate then
 					env.player.modDB:NewMod("UsesCurseOverlaps", "FLAG", true, "Config")

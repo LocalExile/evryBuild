@@ -1332,21 +1332,20 @@ function M:PatchUniques(data)
 		end
 	end)
 	each("uniqueLevels", function(_, entry)
-		local levelled
-		local function level(raw, several)
+		local own = places[plain(entry.name)] or { }
+		-- With more than one of the name, here and beside evryBuild's own, only the one on the base that is meant.
+		local count = #own
+		for _, raw in ipairs(added) do if plain((uniqueHeader(raw))) == plain(entry.name) then count = count + 1 end end
+		local function level(raw)
 			local name, base = uniqueHeader(raw)
-			if plain(name) ~= plain(entry.name) or usualBase(baseOf[raw] or base) ~= plain(entry.base) and (several or #(places[plain(name)] or { }) > 1) then return end
-			levelled = true
-			local own = raw:gsub("\nLevelReq: %d+", ""):gsub("\nRequires Level:? %d+[^\n]*", "")
-			own = own:gsub("^(%s*[^\n]+\n[^\n]+\n)", "%1LevelReq: "..entry.level.."\n", 1)
-			baseOf[own] = baseOf[raw]
-			return own
+			if plain(name) ~= plain(entry.name) or usualBase(baseOf[raw] or base) ~= plain(entry.base) and count > 1 then return end
+			local levelled = raw:gsub("\nLevelReq: %d+", ""):gsub("\nRequires Level:? %d+[^\n]*", "")
+			levelled = levelled:gsub("^(%s*[^\n]+\n[^\n]+\n)", "%1LevelReq: "..entry.level.."\n", 1)
+			baseOf[levelled] = baseOf[raw]
+			return levelled
 		end
-		for _, one in ipairs(places[plain(entry.name)] or { }) do one.list[one.index] = level(one.list[one.index]) or one.list[one.index] end
-		-- One can stand beside evryBuild's own, on the base that is meant.
-		local several = levelled and 2 or 0
-		for _, raw in ipairs(added) do if plain((uniqueHeader(raw))) == plain(entry.name) then several = several + 1 end end
-		for i, raw in ipairs(added) do added[i] = level(raw, several > 1) or raw end
+		for _, one in ipairs(own) do one.list[one.index] = level(one.list[one.index]) or one.list[one.index] end
+		for i, raw in ipairs(added) do added[i] = level(raw) or raw end
 	end)
 	for _, id in ipairs(removed("uniques")) do
 		local name, base = plain(id):match("^(.-)|(.+)$")

@@ -11,7 +11,7 @@ public sealed class ModTextTests : IDisposable
 
     static readonly (string Id, bool Local)[] Stats =
     [
-        ("local_armour", true), ("armour", false), ("local_es", true), ("leech", false), ("recovery", false), ("life", false), ("burst_on_hit_%", false),
+        ("local_armour", true), ("armour", false), ("local_es", true), ("leech", false), ("recovery", false), ("life", false), ("burst_on_hit_%", false), ("fortification_+1_per_5", false),
     ];
 
     public ModTextTests()
@@ -55,13 +55,20 @@ public sealed class ModTextTests : IDisposable
             Row(15, "Radius", 3, 1, (5, 40, 50), (4, 800, 800)),
             Row(16, "Twins", 3, 1, (4, -9, -9), (5, -9, -9)),
             Row(17, "Echo", 3, 1, (5, 7, 7)),
-            Row(18, "Pair", 3, 1, (4, 800, 800), (5, 7, 7)),
+            Row(18, "Pair", 3, 1, (4, 2400, 2400), (5, 7, 7)),
             Row(19, "OldLeech", 3, 1, (3, 10, 10)),
             Row(20, "Burst20", 3, 1, (6, 100, 100)),
             Row(21, "Burst10", 3, 1, (6, 100, 100)),
             Row(22, "Burst1", 3, 1, (6, 100, 100)),
             Row(23, "Presence", 3, 1, (6, 100, 100), (5, 1, 1)),
             Row(24, "Might", 3, 1, (6, 100, 100), (5, 10000, 10000)),
+            Row(25, "Zone", 3, 1, (4, 800, 800), (5, 7, 7)),
+            Row(26, "Fifth", 3, 1, (4, 100, 100), (5, 7, 7)),
+            Row(27, "Fort", 3, 1, (7, 15, 15), (5, 7, 7)),
+            Row(28, "Sixty", 3, 1, (4, 320, 320), (5, 7, 7)),
+            Row(29, "Rage", 3, 1, (4, 500, 500), (5, 7, 7)),
+            Row(30, "Twice", 3, 1, (5, 40, 50), (4, 60, 70)),
+            Row(31, "Chance", 3, 1, (6, 100, 100), (5, 7, 7)),
         }));
         mods = new ModCatalog(folder);
     }
@@ -85,7 +92,14 @@ public sealed class ModTextTests : IDisposable
         ["Radius"] = ["(40-50)% of Passives in Radius"],
         ["Twins"] = ["Nearby Enemies have -9% to Resistance"],
         ["Echo"] = ["Supported by Level 3 Echo"],
-        ["Pair"] = ["Radius of 40, Level 3 Pair"],
+        ["Pair"] = ["Recover 40, Level 3 Pair"],
+        ["Zone"] = ["Radius of 40, Level 3 Zone"],
+        ["Fifth"] = ["Cast Level 20 Fifth, with 3 Uses"],
+        ["Fort"] = ["+3 to Fortification, with 2 Uses"],
+        ["Sixty"] = ["Regenerate 5.3 Mana, with 3 Uses"],
+        ["Rage"] = ["Gain 1 Rage, with 3 Uses"],
+        ["Chance"] = ["Explode for 10%, with 3 Uses"],
+        ["Twice"] = ["+(40-50) to Both", "+(60-70) to Both"],
         ["OldLeech"] = ["2% of Old Damage Leeched"],
         ["Burst20"] = ["Cast Level 20 Burst on Hit"],
         ["Burst10"] = ["Enemies Explode, dealing 10% of their Life"],
@@ -173,14 +187,39 @@ public sealed class ModTextTests : IDisposable
     }
 
     [Theory]
-    [InlineData("Radius of 40, Level 5 Pair", true)] // of another number than what the server changed
-    [InlineData("Radius of 50, Level 3 Pair", false)] // 1000 for 800
-    [InlineData("Radius of 50, Level 5 Pair", true)]
+    [InlineData("Recover 40, Level 5 Pair", true)] // of another number than what the server changed
+    [InlineData("Recover 50, Level 3 Pair", false)] // 3000 for 2400
+    [InlineData("Recover 50, Level 5 Pair", true)]
     public void A_number_the_servers_value_does_not_explain_stays_lost(string line, bool lost)
     {
-        var own = OnTheServer("Pair", 118, "[\"recovery\",1000],[\"life\",7]", line);
-        Assert.Equal([1000, 7], own.Mod.Values);
+        var own = OnTheServer("Pair", 118, "[\"recovery\",3000],[\"life\",7]", line);
+        Assert.Equal([3000, 7], own.Mod.Values);
         Assert.Equal(lost, own.Lost);
+    }
+
+    [Theory]
+    [InlineData("Zone", 125, "[\"recovery\",1000]", "Radius of 50, Level 3 Zone", true)] // twentieths are no unit
+    [InlineData("Fifth", 126, "[\"recovery\",75]", "Cast Level 15 Fifth, with 3 Uses", true)] // 20 is a fifth of 100 by chance
+    [InlineData("Rage", 129, "[\"recovery\",1000]", "Gain 2 Rage, with 3 Uses", true)] // as 1 is of 500
+    [InlineData("Chance", 131, "[\"burst_on_hit_%\",50]", "Explode for 5%, with 3 Uses", true)] // a chance the text doesn't show
+    [InlineData("Fort", 127, "[\"fortification_+1_per_5\",20]", "+4 to Fortification, with 2 Uses", false)]
+    [InlineData("Sixty", 128, "[\"recovery\",640]", "Regenerate 10.7 Mana, with 3 Uses", false)]
+    [InlineData("Sixty", 128, "[\"recovery\",640]", "Regenerate 9.7 Mana, with 3 Uses", true)]
+    public void Only_a_unit_the_game_shows_a_stat_in_explains_a_number(string id, int hash, string stat, string line, bool lost) =>
+        Assert.Equal(lost, OnTheServer(id, hash, stat + ",[\"life\",7]", line).Lost);
+
+    [Fact]
+    public void Each_choice_of_lines_is_read_once_and_not_without_end()
+    {
+        ModText.Line[] Lines(int count) => [.. Enumerable.Range(0, count).SelectMany(i => new[] { $"+{300 + i} to Armour", $"+{i} to maximum Energy Shield" })
+            .Select(l => new ModText.Line(ModSection.Explicit, l))];
+        var hybrid = Text.Readings(mods.ById("LocalHybrid")!, ModSection.Explicit, Lines(20)).Select(r => (r.Values[0], r.Values[1])).ToArray();
+        Assert.Equal(400, hybrid.Length);
+        Assert.Equal(400, hybrid.Distinct().Count());
+        Assert.Equal(1000, Text.Readings(mods.ById("LocalHybrid")!, ModSection.Explicit, Lines(500)).Count());
+        ModText.Line[] both = [.. new[] { 41, 62, 43 }.Select(n => new ModText.Line(ModSection.Explicit, $"+{n} to Both"))];
+        Assert.Equal([(0, 1), (0, 2), (1, 2)], Text.Readings(mods.ById("Twice")!, ModSection.Explicit, both).Select(r => (r.Lines[0], r.Lines[1])));
+        Assert.Empty(Text.Readings(mods.ById("LocalHybrid")!, ModSection.Implicit, Lines(1)));
     }
 
     [Theory]

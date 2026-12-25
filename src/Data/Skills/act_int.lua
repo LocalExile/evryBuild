@@ -11691,7 +11691,7 @@ skills["LightningSpireTrap"] = {
 		local pulses = math.floor(duration * wavePulseRate)
 		output.PulsesPerTrap = pulses
 		local effectiveDuration = pulses / wavePulseRate
-		local cooldown = output.TrapCooldown
+		local cooldown = math.max(output.TrapCooldown or 0, data.misc.ServerTickTime)
 		local averageActiveTraps = effectiveDuration / cooldown
 		output.AverageActiveTraps = averageActiveTraps
 		local function hitChance(enemyRadius, areaDamageRadius, areaSpreadRadius) -- not to be confused with attack hit chance
@@ -12171,7 +12171,7 @@ skills["LightningSpireTrapAltY"] = {
 		local pulses = math.floor(duration * wavePulseRate)
 		output.PulsesPerTrap = pulses
 		local effectiveDuration = pulses / wavePulseRate
-		local cooldown = output.TrapCooldown
+		local cooldown = math.max(output.TrapCooldown or 0, data.misc.ServerTickTime)
 		local averageActiveTraps = effectiveDuration / cooldown
 		output.AverageActiveTraps = averageActiveTraps
 		local function hitChance(enemyRadius, areaDamageRadius, areaSpreadRadius) -- not to be confused with attack hit chance
@@ -21114,7 +21114,7 @@ skills["WintertideBrand"] = {
 		if activeSkill.skillPart == 1 then
 			local skillMaxStages = activeSkill.skillModList:Sum("BASE", activeSkill.skillCfg, "Multiplier:WintertideBrandMaxStages")
 			local debuffDurationMult = 1 / math.max(data.misc.BuffExpirationSlowCap, calcLib.mod(activeSkill.actor.enemy.modDB, activeSkill.skillCfg, "BuffExpireFaster"))
-			local duration = calcSkillDuration(activeSkill.skillModList, activeSkill.skillCfg, activeSkill.skillData, {}) * debuffDurationMult
+			local duration = math.max(calcSkillDuration(activeSkill.skillModList, activeSkill.skillCfg, activeSkill.skillData, {}) * debuffDurationMult, data.misc.ServerTickTime)
 			local maxStages = math.min(math.floor(duration / activeSkill.skillData.hitTimeOverride), skillMaxStages)
 			local timeToReachMaxStages = maxStages * activeSkill.skillData.hitTimeOverride
 			local timeAtMaxStages = math.max(duration - timeToReachMaxStages, 0)
@@ -21122,7 +21122,7 @@ skills["WintertideBrand"] = {
 			-- Each activation adds one stage; average the completed stages over the attached duration
 			local averageStages = (maxStages * (maxStages - 1) / 2 * activeSkill.skillData.hitTimeOverride + maxStages * timeAtMaxStages) / duration
 			local averageDamageMultiplier = averageStages * damagePerStage
-			local endDurationBase = (activeSkill.skillData.durationTertiary or 0) + activeSkill.skillModList:Sum("BASE", activeSkill.skillCfg, "Duration", "TertiaryDuration")
+			local endDurationBase = math.max((activeSkill.skillData.durationTertiary or 0) + activeSkill.skillModList:Sum("BASE", activeSkill.skillCfg, "Duration", "TertiaryDuration"), 0)
 			local endDurationMod = math.max(calcLib.mod(activeSkill.skillModList, activeSkill.skillCfg, "Duration", "TertiaryDuration"), 0)
 			local endDuration = math.ceil(endDurationBase * endDurationMod * debuffDurationMult * data.misc.ServerTickRate) / data.misc.ServerTickRate
 			local endUptime = math.min(endDuration / duration, 1)

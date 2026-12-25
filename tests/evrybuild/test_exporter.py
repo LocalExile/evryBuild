@@ -347,6 +347,11 @@ class ItemSendTests(ExportBase):
         for accuracy,warns in ((90,False),(80,True)):
             reply=self.send(item='Rarity: MAGIC\nIron Ring\nCrafted: true\nPrefix: {range:0.5}'+id+'\nImplicits: 0\n{prefix}17% increased Physical Damage\n{suffix}+30 to Accuracy Rating\n{prefix}'+f'+{accuracy} to Accuracy Rating')
             self.assertTrue(reply['ok'],reply); self.assertEqual(warns,any("the server's values" in w for w in reply['warnings']),reply['warnings'])
+        # Many lines of both wordings: each pair is looked at once, not each order in which lines can be left out.
+        many='\n'.join(f'{{prefix}}{20+i}% increased Physical Damage\n{{prefix}}+{100+i} to Accuracy Rating' for i in range(20))
+        for last,warns in (('',True),('\n{prefix}17% increased Physical Damage\n{prefix}+90 to Accuracy Rating',False)):
+            reply=self.send(item='Rarity: MAGIC\nIron Ring\nCrafted: true\nPrefix: {range:0.5}'+id+'\nImplicits: 0\n'+many+last)
+            self.assertTrue(reply['ok'],reply); self.assertEqual(warns,any("the server's values" in w for w in reply['warnings']),reply['warnings'])
 
     def test_a_number_no_item_can_save_is_skipped(self):
         reply=self.send(item='Rarity: MAGIC\nIron Ring\nImplicits: 0\n+99999999999 to maximum Life'); self.assertTrue(reply['ok'],reply)

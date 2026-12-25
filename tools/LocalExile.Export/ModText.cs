@@ -85,7 +85,7 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
             .ThenByDescending(c => DomainFit(c.Mod, type)).ThenByDescending(c => LocalFit(c.Mod, type))
             .ThenByDescending(c => SectionFits(c.Mod, c.Section, item))
             .ThenBy(c => c.Outside).ThenByDescending(c => c.Lines.Length).ThenBy(c => c.Distance)
-            .ThenBy(c => c.Mod.Stats.Sum(s => (long)Math.Abs(s.Max - s.Min)))
+            .ThenBy(c => c.Mod.Stats.Sum(s => Math.Abs((long)s.Max - s.Min)))
             .ThenByDescending(c => c.Mod.WeightFor(type.Tags) > 0).ThenByDescending(c => c.Mod.Level).ThenBy(c => c.Mod.Id, StringComparer.Ordinal))
         {
             if (candidate.Lines.Any(used.Contains)) continue;
@@ -95,10 +95,34 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         return result;
     }
 
-    /// <summary>What these lines say of one of the game's modifiers, or null when they don't have it.</summary>
-    public Reading? Read(ModCatalog.Mod mod, ModSection section, IReadOnlyList<Line> lines) =>
-        entries.TryGetValue(mod.Id, out var texts) && Match(new(mod.Id, texts), mod, section, lines) is { } found
-            ? new(found.Values, found.Precision, found.Untold, found.Lines) : null;
+    // No item has as many lines of one wording as it takes to get here.
+    const int MostReadings = 1000;
+
+    /// <summary>All that these lines can say of one of the game's modifiers, each choice of lines once: another stat can have the
+    /// same wording, in a line of its own. None when they don't have it.</summary>
+    public IEnumerable<Reading> Readings(ModCatalog.Mod mod, ModSection section, IReadOnlyList<Line> lines)
+    {
+        if (!entries.TryGetValue(mod.Id, out var texts)) yield break;
+        var entry = new Entry(mod.Id, texts);
+        string[] wordings = [.. texts.Select(Wording)];
+        int[][] places = [.. wordings.Select(w => Enumerable.Range(0, lines.Count).Where(i => lines[i].Section == section && Wording(lines[i].Text) == w).ToArray())];
+        var chosen = new int[wordings.Length];
+        foreach (bool _ in Choices(0).Take(MostReadings))
+            if (Read(entry, mod, section, [.. chosen], lines) is { } found) yield return new(found.Values, found.Precision, found.Untold, found.Lines);
+
+        // Two texts of the modifier with one wording take their lines in order.
+        IEnumerable<bool> Choices(int at)
+        {
+            if (at == chosen.Length) { yield return true; yield break; }
+            int before = at == 0 ? -1 : Array.LastIndexOf(wordings, wordings[at], at - 1);
+            foreach (int place in places[at])
+            {
+                if (before >= 0 && place <= chosen[before]) continue;
+                chosen[at] = place;
+                foreach (bool choice in Choices(at + 1)) yield return choice;
+            }
+        }
+    }
 
     // A modifier's Domain says which items it belongs to; 9 is the crafting bench's. Wording alone can repeat across them.
     static int DomainFit(ModCatalog.Mod mod, ItemCatalog.BaseType type) => mod.Domain == type.ModDomain ? 2 : mod.Domain == 9 ? 1 : 0;
@@ -129,16 +153,43 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
             if (index < 0) return null;
             chosen.Add(index);
         }
+        return Read(entry, mod, section, [.. chosen], lines);
+    }
+
+    static Candidate? Read(Entry entry, ModCatalog.Mod mod, ModSection section, int[] chosen, IReadOnlyList<Line> lines)
+    {
         var tokens = entry.Lines.SelectMany(Tokens).ToArray();
         var numbers = chosen.SelectMany(i => Values(lines[i].Text)).ToArray();
         if (tokens.Length != numbers.Length) return null;
-        return StatValues(mod, tokens, numbers) is var (values, astray, untold, unread, precision) ? new(entry, mod, section, [.. chosen], values,
+        return StatValues(mod, tokens, numbers) is var (values, astray, untold, unread, precision) ? new(entry, mod, section, chosen, values,
             Enumerable.Range(0, tokens.Length).Any(i => !tokens[i].Holds(numbers[i])),
             Enumerable.Range(0, tokens.Length).Sum(i => tokens[i].Distance(numbers[i])), astray, untold, unread, precision) : null;
     }
 
     // Fifths, tenths, hundredths, per minute for per second, milliseconds, and the leech of old uniques.
     static readonly double[] Units = [5, 10, 60, 100, 500, 1000];
+
+    /// <summary>How many of what the server saves are 1 of the number shown for it, or null when that number can't be the stat's.</summary>
+    internal static double? Unit(ModCatalog.ModStat stat, double shown)
+    {
+        double saved = Math.Abs((double)stat.Min);
+        shown = Math.Abs(shown);
+        if (saved == 0 || shown == 0) return null;
+        if (Math.Abs(saved - shown) < 1e-6) return 1;
+        if (Unshown(stat)) return null;
+        bool leech = stat.Id.Contains("leech");
+        foreach (double unit in Units)
+        {
+            // Of the game's stats only these are shown so. For others it is chance: 1 Rage, with a cooldown of 500 milliseconds.
+            if (unit == 5 && !leech && !stat.Id.EndsWith("_per_5") || unit == 500 && !leech) continue;
+            // 320 for each minute is 5.3 for each second.
+            if (Math.Abs(saved - unit * shown) < 1e-6 || unit == 60 && Math.Abs(Math.Round(saved / unit, 1, MidpointRounding.AwayFromZero) - shown) < 1e-6) return unit;
+        }
+        return null;
+    }
+
+    // A chance of 100% that the text doesn't show is none of its numbers: "Cast Level 20 Fire Burst on Hit".
+    static bool Unshown(ModCatalog.ModStat stat) => stat.Min == 100 && stat.Id.Contains('%');
 
     static (int[] Values, (double, double)[] Astray, int[] Untold, bool Unread, double[] Precision)? StatValues(ModCatalog.Mod mod, Token[] tokens, double[] numbers)
     {
@@ -192,9 +243,8 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         // The only one left can be in other units: 20 seconds for 20000.
         bool Changed(int token) => Math.Abs(numbers[token] - tokens[token].Low) > 1e-6;
         int[] changed = [.. free.Where(i => tokens[i].Low == tokens[i].High && Changed(i))];
-        // A chance of 100% that the text doesn't show is none of its numbers: "Cast Level 20 Fire Burst on Hit".
-        bool Hidden(int s) => values[s] is null && mod.Stats[s].Min == 100 && mod.Stats[s].Id.Contains('%');
-        bool InUnits(int s, int token) => Units.Any(unit => Math.Abs(Math.Abs(mod.Stats[s].Min / tokens[token].Low) - unit) < 1e-6);
+        bool Hidden(int s) => values[s] is null && Unshown(mod.Stats[s]);
+        bool InUnits(int s, int token) => Unit(mod.Stats[s], tokens[token].Low) > 1;
         int[] left = [.. Enumerable.Range(0, values.Length).Where(s => values[s] is null && mod.Stats[s].Min != 0 && !Hidden(s))];
         // Next to such a chance the number can also be of nothing here.
         bool alone = !Enumerable.Range(0, values.Length).Any(Hidden);
@@ -295,8 +345,8 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
                 if (!double.IsNaN(sign[t])) shown = sign[t] * value;
                 else
                 {
-                    bool inverted = (tokens[t].Low + tokens[t].High < 0) != (row.Min + row.Max < 0);
-                    double share = (value - row.Min) / (double)(row.Max - row.Min);
+                    bool inverted = (tokens[t].Low + tokens[t].High < 0) != ((long)row.Min + row.Max < 0);
+                    double share = (value - (double)row.Min) / (row.Max - (double)row.Min);
                     shown = inverted
                         ? tokens[t].High - (tokens[t].High - tokens[t].Low) * share
                         : tokens[t].Low + (tokens[t].High - tokens[t].Low) * share;

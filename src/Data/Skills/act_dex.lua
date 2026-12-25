@@ -7696,7 +7696,7 @@ skills["FlamethrowerTrap"] = {
 		local s_format = string.format
 
 		local duration = output.Duration or 0
-		local cooldown = output.TrapCooldown
+		local cooldown = math.max(output.TrapCooldown or 0, data.misc.ServerTickTime)
 		local averageActiveTraps = duration / cooldown
 		output.AverageActiveTraps = averageActiveTraps
 		if activeSkill.skillPart == 2 or activeSkill.skillPart == 4 then
@@ -7813,7 +7813,7 @@ skills["FlamethrowerTrapAltX"] = {
 		local s_format = string.format
 
 		local duration = output.Duration or 0
-		local cooldown = output.TrapCooldown
+		local cooldown = math.max(output.TrapCooldown or 0, data.misc.ServerTickTime)
 		local averageActiveTraps = duration / cooldown
 		output.AverageActiveTraps = averageActiveTraps
 		activeSkill.skillData.hitTimeOverride = 0.1
@@ -13400,7 +13400,7 @@ skills["SeismicTrap"] = {
 		local pulses = math.floor(duration * wavePulseRate)
 		output.PulsesPerTrap = pulses
 		local effectiveDuration = pulses / wavePulseRate
-		local cooldown = output.TrapCooldown
+		local cooldown = math.max(output.TrapCooldown or 0, data.misc.ServerTickTime)
 		local averageActiveTraps = effectiveDuration / cooldown
 		output.AverageActiveTraps = averageActiveTraps
 		local function hitChance(enemyRadius, areaDamageRadius, areaSpreadRadius) -- not to be confused with attack hit chance

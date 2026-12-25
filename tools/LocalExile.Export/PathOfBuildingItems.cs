@@ -606,19 +606,23 @@ static class PathOfBuildingItems
     /// <summary>Whether the lines of an item's affixes have these values of one of them. A line that several affixes have shows their sum.</summary>
     static bool Shows(List<ModText.Line> lines, string id, IReadOnlyList<int> values, ItemMod[] affixes, ItemCatalog catalog)
     {
-        if (catalog.Mods.ById(id) is { } own && catalog.GameMods.ById(id) is { } game && catalog.Modded?.Keeps(game) == true && own.Stats.Count == game.Stats.Count
-            && ModText.Embedded.Read(game, ModSection.Explicit, lines) is not null) return Reads(lines);
+        if (catalog.Mods.ById(id) is { } own && catalog.GameMods.ById(id) is { } game && catalog.Modded?.Keeps(game) == true && own.Stats.Count == game.Stats.Count)
+        {
+            bool read = false;
+            foreach (var text in ModText.Embedded.Readings(game, ModSection.Explicit, lines))
+            {
+                if (Fits(text)) return true;
+                read = true;
+            }
+            if (read) return false;
+        }
         // The game's text doesn't have it: all there is to go by is the numbers.
         var shown = lines.SelectMany(l => ModText.Numbers(l.Text)).Select(Math.Abs).ToHashSet();
         return values.All(v => Math.Abs((long)v) <= 1 || shown.Contains(Math.Abs((double)v)));
 
-        // Another stat can have the same wording, in a line of its own.
-        bool Reads(List<ModText.Line> of) => ModText.Embedded.Read(game!, ModSection.Explicit, of) is { } text
-            && (Fits(text, of) || text.Lines.Any(i => Reads([.. of.Where((_, other) => other != i)])));
-
-        bool Fits(ModText.Reading text, List<ModText.Line> of)
+        bool Fits(ModText.Reading text)
         {
-            var numbers = text.Lines.SelectMany(i => ModText.Numbers(of[i].Text)).Select(Math.Abs).ToHashSet();
+            var numbers = text.Lines.SelectMany(i => ModText.Numbers(lines[i].Text)).Select(Math.Abs).ToHashSet();
             return Enumerable.Range(0, values.Count).All(i =>
             {
                 if (text.Untold.Contains(i)) return Math.Abs((long)values[i]) <= 1 || own.Stats[i] == game.Stats[i] || numbers.Contains(Math.Abs((double)values[i]));
@@ -649,7 +653,7 @@ static class PathOfBuildingItems
             : m.Domain == type.ModDomain && m.GenerationType is 1 or 2 && m.Level <= item.ItemLevel && m.WeightFor(type.Tags) > 0);
         var candidates = pool.Where(m => m.Stats.Count == values.Count && catalog.Modded?.Removed.Contains(m.Id) != true
             && m.Stats.All(s => values.Any(v => v.Id == s.Id && v.Value >= Math.Min(s.Min, s.Max) && v.Value <= Math.Max(s.Min, s.Max))))
-            .OrderBy(m => m.Stats.Sum(s => (long)Math.Abs(s.Max - s.Min))).ThenByDescending(m => m.Level).ThenBy(m => m.Id, StringComparer.Ordinal).ToArray();
+            .OrderBy(m => m.Stats.Sum(s => Math.Abs((long)s.Max - s.Min))).ThenByDescending(m => m.Level).ThenBy(m => m.Id, StringComparer.Ordinal).ToArray();
         if (candidates.Length == 0)
             throw new PathOfBuildingUnsupportedException($"no native modifier with matching stats and rolls for '{line.Text}' on {type.Name} at item level {item.ItemLevel}");
         var chosen = candidates[0];

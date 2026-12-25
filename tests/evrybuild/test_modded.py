@@ -721,8 +721,10 @@ EDGES = {'format': 1, 'changed': {
         'cluster_notable': {'skill': 45128, 'name': 'Fanned', 'stats': [['base_maximum_life', 70]], 'icon': '', 'links': [], 'at': [-13000, -13000, 0, 0]},
         'cluster_keystone': {'skill': 12953, 'name': 'Disciple', 'stats': [['base_maximum_life', 60]], 'icon': '', 'links': [], 'at': [-13000, 13000, 0, 0]},
         'still_keystone': {'skill': 3354, 'name': 'Messenger', 'keystone': True, 'stats': [['base_maximum_life', 60]], 'icon': '', 'links': [], 'at': [-14000, 13000, 0, 0]}},
-    'uniques': {f'Twin{n}': {'name': 'Twin Band', 'base': base, 'implicits': [], 'mods': [stat_mod('base_maximum_life', n, n)]} for n, base in ((1, 'Iron Ring'), (2, 'Iron Ring'), (3, 'Coral Ring'))},
-    'uniqueLevels': {'Twin': {'name': 'Twin Band', 'base': 'Iron Ring', 'level': 44}}}, 'removed': {}, 'grants': {}}
+    'uniques': {f'Twin{n}': {'name': 'Twin Band', 'base': base, 'implicits': [], 'mods': [stat_mod('base_maximum_life', n, n)]} for n, base in ((1, 'Iron Ring'), (2, 'Iron Ring'), (3, 'Coral Ring'))}
+        # Stands beside evryBuild's own, which has another base.
+        | {'Emblem': {'name': "Precursor's Emblem", 'base': 'Ruby Ring', 'implicits': [], 'mods': [stat_mod('base_maximum_life', 9, 9)]}},
+    'uniqueLevels': {'Emblem': {'name': "Precursor's Emblem", 'base': 'Ruby Ring', 'level': 55}, 'Twin': {'name': 'Twin Band', 'base': 'Iron Ring', 'level': 44}}}, 'removed': {}, 'grants': {}}
 EDGES_SCRIPT = r"""
 dofile("HeadlessWrapper.lua")
 local result = { error = moddedData.error, skills = { }, levels = { } }
@@ -732,10 +734,24 @@ local patch = moddedData.PatchTree
 moddedData.PatchTree = function(self, read)
 	patch(self, read)
 	table.insert(read.nodes[54447].out, "99999"); table.insert(read.nodes[54447]["in"], "99998")
+	-- Part of an ascendancy now, and a keystone that has a cluster jewel's name in other capitals.
+	local notable = read.nodes[45128]
+	notable.ascendancyName, notable.isMultipleChoice, notable.isMultipleChoiceOption, notable.isAscendancyStart = "Necromancer", true, true, true
+	read.nodes[31961].name = "DISCIPLE OF KITAVA"
 end
 local ok, linked = pcall(function() return new("PassiveTree"):PassiveTree(moddedData.version) end)
 moddedData.PatchTree = patch
 result.start = { tree.nodes[54447].type, ok or tostring(linked), ok and isValueInArray(linked.nodes[54447].linkedId, 99999) == nil and isValueInArray(linked.nodes[54447].linkedId, 99998) == nil, ok and #linked.nodes[54447].linkedId > 0 }
+if ok then
+	local form, map = linked.clusterNodeMap["Fan the Flames"], linked.keystoneMap
+	result.flags = { linked.nodes[45128].ascendancyName, tostring(form.ascendancyName), tostring(form.isMultipleChoice), tostring(form.isMultipleChoiceOption), tostring(form.isAscendancyStart) }
+	result.capitals = { map["Disciple of Kitava"] == linked.clusterNodeMap["Disciple of Kitava"], map["DISCIPLE OF KITAVA"] == linked.nodes[31961], map["disciple of kitava"] == linked.nodes[31961] }
+end
+result.emblems = { }
+for _, list in pairs(data.uniques) do for _, raw in pairs(type(list) == "table" and list or { }) do
+	if type(raw) == "string" and raw:match("^%s*Precursor's Emblem\n") then table.insert(result.emblems, { raw:find("+9 to maximum Life", 1, true) ~= nil, raw:match("LevelReq: (%d+)") or "" }) end
+end end
+table.sort(result.emblems, function(a) return a[1] end)
 local form, node = tree.clusterNodeMap["Fan the Flames"], tree.nodes[45128]
 result.form = { form.name, form.isNotable == true, node.name, node.isNotable == true, form.sd[1], form.sd ~= node.sd, form.modList ~= node.modList, form.modKey == node.modKey, next(form.out) == nil and form.out ~= node.out }
 local kitava = tree.clusterNodeMap["Disciple of Kitava"]
@@ -776,12 +792,69 @@ for _, name in ipairs({ "Flamethrower Trap", "Flamethrower Trap of Stability", "
 		end
 	end
 end
+-- What is calculated from a duration when there is none, or a cooldown of nothing.
+local function finite(value) return type(value) == "number" and value == value and math.abs(value) < math.huge end
+local function calculate(gems, part, source, ...)
+	newBuild(); build.skillsTab:PasteSocketGroup("Slot: Body Armour\n"..gems); build.mainSocketGroup = 1
+	build.skillsTab.socketGroupList[1].gemList[1].skillPart = part
+	build.configTab.input.doomBlastSource = source
+	for _, mod in ipairs({ ... }) do build.configTab.modList:NewMod(mod[1], mod[2], mod[3], "Test") end
+	local ok, err = pcall(function() build.buildFlag = true; runCallback("OnFrame"); build.calcsTab:BuildOutput() end)
+	return ok and build.calcsTab or error(err)
+end
+local none, bad = { "Duration", "BASE", -1000 }, { }
+result.stages, result.bad = { }, bad
+local function check(name, tab)
+	for _, env in ipairs({ tab.mainEnv, tab.calcsEnv }) do
+		for key, value in pairs(env.player.output) do if type(value) == "number" and (value ~= value or key == "AverageActiveTraps" and not finite(value)) then table.insert(bad, name.." "..key) end end
+		for _, mod in ipairs(env.player.mainSkill.skillModList) do if type(mod.value) == "number" and not finite(mod.value) then table.insert(bad, name.." mod "..mod.name) end end
+	end
+end
+for _, name in ipairs({ "Blight", "Blight of Contagion", "Blight of Atrophy" }) do
+	local tab = calculate(name.." 20/0  1\n", 2, nil, none)
+	local skill = tab.mainEnv.player.mainSkill
+	local id = "Multiplier:"..name:gsub("%s+", "")
+	result.stages[name] = { skill.skillModList:Sum("BASE", skill.skillCfg, id.."MaxStages"), skill.skillModList:Sum("BASE", skill.skillCfg, id.."StageAfterFirst") }
+	check(name, tab)
+end
+result.brand = { }
+for i, tail in ipairs({ 2000, 0, -1000 }) do
+	local tab = calculate("Wintertide Brand 20/0  1\n", 1, nil, none, { "TertiaryDuration", "BASE", tail })
+	check("Wintertide Brand "..tail, tab)
+	for _, mod in ipairs(tab.mainEnv.player.mainSkill.skillModList) do if mod.source == "Wintertide Brand Average Multiplier" then result.brand[i] = mod.value end end
+end
+for _, name in ipairs({ "Flamethrower Trap", "Flamethrower Trap of Stability", "Seismic Trap", "Lightning Spire Trap", "Lightning Spire Trap of Zapping" }) do
+	check(name, calculate(name.." 20/0  1\n", 1, nil, { "CooldownRecovery", "OVERRIDE", 0 }))
+end
+result.cry = calculate("Intimidating Cry 20/0  1\n", nil, nil, none).mainOutput.WarcryEffectMod
+result.doom = { }
+for i, mod in ipairs({ none, { "Duration", "BASE", 0 } }) do
+	local tab = calculate("Despair 20/0  1\nImpending Doom 20/0  1\n", nil, "expiration", mod)
+	for index, skill in ipairs(tab.mainEnv.player.activeSkillList) do
+		if skill.activeEffect.grantedEffect.name == "Doom Blast" then
+			build.skillsTab.socketGroupList[1].mainActiveSkill, build.skillsTab.socketGroupList[1].mainActiveSkillCalcs = index, index
+		end
+	end
+	tab.input.skill_number = 1
+	build.buildFlag = true; runCallback("OnFrame"); tab:BuildOutput()
+	local player = tab.calcsEnv.player
+	result.doom[i] = { player.mainSkill.activeEffect.grantedEffect.name, finite(player.output.SkillTriggerRate), table.concat(player.breakdown.EffectiveSourceRate or { "none" }, " | ") }
+end
+newBuild()
 build.calcsTab.mainEnv.modDB:NewMod("OmniscienceRequirements", "FLAG", true, "Test")
 local tooltip = new("Tooltip"):Tooltip()
 build:AddRequirementsToTooltip(tooltip, 1, 100, 0, 0)
 result.omni = ""
 new("CompareEntry"); common.classes.CompareEntry.AddRequirementsToTooltip(build, tooltip, 1, 100, 0, 0)
 for _, line in ipairs(tooltip.lines) do result.omni = result.omni..tostring(line.text) end
+-- Without the first of the three.
+build.calcsTab.mainEnv.modDB:NewMod("OmniAttributeRequirements", "INC", 50, "Test")
+result.omniOf = { }
+for _, class in ipairs({ build, common.classes.CompareEntry }) do
+	local tooltip = new("Tooltip"):Tooltip()
+	class.AddRequirementsToTooltip(build, tooltip, 1, nil, 100, 40)
+	table.insert(result.omniOf, tooltip.lines[1] and tooltip.lines[1].text or "")
+end
 newBuild()
 local shield = new("Item"):Item("Rarity: UNIQUE\nShattershard\nCrimson Round Shield\nImplicits: 0\nTrigger Level 20 Shield Shatter when you Block")
 build.itemsTab:AddItem(shield); build.itemsTab.slots["Weapon 2"]:SetSelItemId(shield.id)
@@ -922,6 +995,25 @@ class Modded(unittest.TestCase):
     def test_every_unique_of_the_name_and_base_gets_the_level(self):
         self.assertEqual([['1', '44'], ['2', '44'], ['3', '']], self.edges['levels'])
 
+    def test_the_level_of_a_unique_beside_evrybuilds_own_is_only_its_own(self):
+        self.assertEqual([[True, '55']], [one for one in self.edges['emblems'] if one[0]])
+        self.assertTrue([one for one in self.edges['emblems'] if not one[0]])
+        self.assertNotIn([False, '55'], self.edges['emblems'])
+
+    def test_a_cluster_jewels_notable_is_in_no_ascendancy_and_a_name_in_other_capitals_stays(self):
+        self.assertEqual(['Necromancer', 'nil', 'nil', 'nil', 'nil'], self.edges['flags'])
+        self.assertEqual([True, True, True], self.edges['capitals'])
+
+    def test_what_is_counted_from_a_duration_that_is_gone(self):
+        self.assertEqual({name: [0, 0] for name in ('Blight', 'Blight of Contagion', 'Blight of Atrophy')}, self.edges['stages'])
+        self.assertEqual([], self.edges['bad'] or [])
+        self.assertEqual(0, self.edges['cry'])
+        # Two brands, with what is left when one ends and without it.
+        self.assertEqual([200, 100, 100], self.edges['brand'])
+        for one in self.edges['doom']:
+            self.assertEqual(['Doom Blast', True], one[:2])
+            self.assertIn('source curse duration', one[2]); self.assertNotRegex(one[2], r'inf|nan|1 / 0\.00')
+
     def test_stats_that_are_there_twice_or_do_not_grow(self):
         self.assertEqual({'TestUnmarked': 50, 'TestMixed': 1000, 'TestStill': 20}, self.edges['skills'])
         self.assertEqual([1, 3], self.edges['grows'])
@@ -937,6 +1029,7 @@ class Modded(unittest.TestCase):
     def test_requirements_that_no_omniscience_can_satisfy(self):
         self.assertNotRegex(self.edges['omni'], r'inf|nan|Omni')
         self.assertEqual('abc', self.edges['order'])
+        for text in self.edges['omniOf']: self.assertIn('200 ^x7F7F7FOmni', text)
 
     def test_shield_shatter_without_a_duration(self):
         self.assertEqual([True, True, 'Shield Shatter'], self.edges['shatter'])
