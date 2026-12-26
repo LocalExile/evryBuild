@@ -160,7 +160,7 @@ public static class PathOfBuilding
             if (spec.Attribute("nodes") is { } nodeAttribute)
             {
                 classId = Number(spec, "classId", null, 0, 6);
-                ascendancy = Number(spec, "ascendClassId", null, 0, 3);
+                ascendancy = Number(spec, "ascendClassId", null, 0, 255);
                 secondary = Optional(spec, "secondaryAscendClassId") == "nil"
                     ? 0 : Number(spec, "secondaryAscendClassId", 0, 0, 255);
                 if (!string.IsNullOrWhiteSpace(nodeAttribute.Value))

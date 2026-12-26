@@ -652,6 +652,20 @@ function pairsYield(t)
 	end
 end
 
+-- The same for a list, in its order.
+function ipairsYield(t)
+	local start = GetTime()
+	local i = 0
+	return function()
+		if coroutine.running() and GetTime() - start > 20 then
+			coroutine.yield()
+			start = GetTime()
+		end
+		i = i + 1
+		if t[i] ~= nil then return i, t[i] end
+	end
+end
+
 -- Based on https://www.lua.org/pil/19.3.html
 function pairsSortByKey(t, f)
 	local sortedKeys = {}

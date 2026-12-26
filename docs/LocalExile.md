@@ -155,6 +155,63 @@ Ruthless characters are imported too (PoB loads the 3.29 Ruthless passive tree w
 `Ruthless`, while items and gems use normal PoB calculations). Animated Guardian equipment, the inventory and the stash
 are not imported.
 
+## Modded servers: version 3.29 Modded
+
+When mods change your server's game data, evryBuild can use the changed data. Install the server mod **evryBuild Sync** in
+Waypoint (it is published once a release of evryBuild has this version) and start LocalExile once. It writes what differs from
+the game to `mods/evrybuildsync` in the server's data folder.
+evryBuild reads it at the start, from the data folder of the database last used in its LocalExile dialogs. The first time,
+choose the database in **Import from LocalExile** with **Browse...** and restart evryBuild.
+
+If anything is changed, there is a version **3.29 Modded**, which new builds use:
+
+- the passive tree with changed, moved, new and removed passives, masteries, ascendancies and cluster jewels;
+- uniques, base items, modifiers with their rolls and where they roll, and how many modifiers items can have;
+- the numbers of gems at every level, and what mods give characters or attributes.
+
+The values are the server's own, with all mods together: a passive one mod raises from +3 to +5 and another doubles gives
++10. Builds saved with 3.29 keep it. **Convert** in the **Tree** tab changes them. The tree, gems and character stats follow
+a build's version; uniques, base items and modifiers are the changed ones in every version. Items already in a build keep
+their lines: add a changed unique again to get its new ones. Changing the affixes of a crafted item applies the server's
+limits, so it can lose some. A build saved with 3.29 Modded opens as 3.29, with a message, where evryBuild doesn't have the
+changes.
+
+Not covered:
+
+- effects a mod made up itself: they are shown by their name and calculate nothing;
+- lines whose wording evryBuild can't read at their new value: they are shown and calculate nothing;
+- what mods or core patches do by code, such as triggers and formulas;
+- the lists of the crafting bench and of enchantments, and new veiled, implicit and scourge modifiers;
+- the tags of a changed modifier, which catalysts go by, and the older versions of a changed unique: only the server's is listed;
+- modifiers that a mod took off a unique with choices the server's data doesn't tell, such as the gems of Replica Dragonfang's
+  Flight: evryBuild's own text stays, with the changed numbers and what the mod added;
+- a base item or unique that a mod renamed also stays under the game's name, with the game's values;
+- influences that only one variant of a unique has. A changed unique with several bases, such as Precursor's Emblem, is listed
+  beside the game's;
+- changes to the uniques made from the tree: Impossible Escape, Skin of the Lords, Forbidden Flame and Forbidden Flesh;
+- jewels in passive tree sockets that a mod added: the import leaves them out and names them;
+- new gems, the effects of new masteries, and uniques of types evryBuild doesn't have, such as relics;
+- the Ruthless tree: it stays the game's own, with the game's gems and character stats. A character whose ascendancy a mod
+  replaced gets the game's in its place;
+- passives, base items and gems whose rows a mod deleted from the game's tables: they stay, while a passive that was only taken
+  out of the tree goes;
+- changes to the Atlas and Genesis trees and to what timeless jewels do;
+- a fourth ascendancy of a class in links to a tree. A link of 3.29 opens as 3.29 Modded.
+
+**Export to LocalExile** and **Send to LocalExile** use the changed modifiers, base items and uniques in the data folder.
+Base items that a mod added, and uniques with a name the game doesn't have, are skipped with a warning by the export and
+refused by **Send**. The export checks passives against the game's own tree: it also skips those a mod added, and those that
+are only connected through a mod's changes.
+
+evryBuild says when there are other changes than those it uses: save the build and restart it. To stop using them, remove the
+server mod, delete `mods/evrybuildsync` in the data folder if it is still there, and restart evryBuild.
+
+To use another file for planning, set the environment variable `EVRYBUILD_MODDED` to its path; one that doesn't exist turns
+the version off. It is for the planner alone: **Import**, **Export** and **Send** always go by the data folder of the chosen
+database, as the character there is that server's.
+
+**Import from LocalExile** names items and classes as in the data folder, and leaves out items on base items that only the server has.
+
 ## Troubleshooting
 
 Report reproducible problems or feature suggestions in the [evryBuild issue tracker](https://github.com/LocalExile/evryBuild/issues).
@@ -233,7 +290,8 @@ Unresolvable modifier descriptions are reported separately as encoding omissions
 
 Modifier lines are matched to the client's own `Mods` table by their wording, using PoB's text for each modifier.
 Weapons and armour prefer local stats, and rare and magic items prefer prefixes and suffixes.
-A catalyst or magnitude modifier can lift a value past its native roll: the value is kept, with a warning.
+A catalyst or magnitude modifier can lift a value past its native roll: the value is kept, with a
+warning unless a server's mods let it roll that high.
 A unique uses the server's catalogue when the database has one, keeping PoB's roll where the stats match and the top
 of the roll otherwise. A Foulborn unique is treated as its ordinary unique, with its mutated lines matched separately.
 A line that matches nothing is skipped and reported, and a jewel with a `Cluster Jewel Skill` line is refused.

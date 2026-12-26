@@ -7,7 +7,7 @@ using GameServer.Core.Protocol.Instance;
 /// (Agents/docs/protocol/13-items.md §2a). The client identifies a mod by its HASH16 and counts its stats itself
 /// (StatsKey1..8 up to the first empty one), so every <see cref="ItemMod"/> is built here with exactly that many values.
 /// </summary>
-sealed class ModCatalog(string folder = "data", bool ruthless = false)
+sealed class ModCatalog(string folder = "data", bool ruthless = false, ModdedMods? modded = null)
 {
     /// <summary>A stat of a mod: its Stats.dat Id, the Stat{n}Min / Stat{n}Max roll range, and Stats.dat IsLocal (the
     /// stat changes the item it is on, not the character).</summary>
@@ -62,7 +62,7 @@ sealed class ModCatalog(string folder = "data", bool ruthless = false)
         public override string ToString() => $"{Id} (row {Row})";
     }
 
-    private readonly Lazy<(List<Mod> Rows, Dictionary<ushort, Mod> ByHash, Dictionary<string, Mod> ById)> _mods = new(() => Load(folder, ruthless));
+    private readonly Lazy<(List<Mod> Rows, Dictionary<ushort, Mod> ByHash, Dictionary<string, Mod> ById)> _mods = new(() => Load(folder, ruthless, modded));
 
     public bool Loaded => _mods.Value.Rows.Count > 0;
 
@@ -86,7 +86,7 @@ sealed class ModCatalog(string folder = "data", bool ruthless = false)
         ? $"{mod.Id} {m.Section.ToString().ToLowerInvariant()}: " + string.Join(", ", mod.Stats.Select((s, i) => $"{s.Id} {(i < m.Values.Count ? m.Values[i] : 0)}"))
         : $"0x{m.Hash:x4} {m.Section.ToString().ToLowerInvariant()}: {string.Join(", ", m.Values)}";
 
-    private static (List<Mod>, Dictionary<ushort, Mod>, Dictionary<string, Mod>) Load(string folder, bool ruthless)
+    private static (List<Mod>, Dictionary<ushort, Mod>, Dictionary<string, Mod>) Load(string folder, bool ruthless, ModdedMods? modded)
     {
         var rows = new List<Mod>();
         using var d = ClientData.TryReadTable(folder, "Mods");
@@ -137,6 +137,7 @@ sealed class ModCatalog(string folder = "data", bool ruthless = false)
                     .Where(k => k >= 0 && k < tags.Count).Select(k => tags[k]).ToHashSet(),
             });
         }
+        modded?.Apply(rows, stats.Where(stat => stat.Local).Select(stat => stat.Id).ToHashSet());
         var byHash = new Dictionary<ushort, Mod>();
         var byId = new Dictionary<string, Mod>(StringComparer.OrdinalIgnoreCase);
         foreach (var m in rows) { byHash.TryAdd(m.Hash, m); byId.TryAdd(m.Id, m); }

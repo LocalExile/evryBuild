@@ -738,6 +738,7 @@ local pearl = {
 	"Selected Alt Variant: 313",
 	"Implicits: 1",
 }
+local pearlImplicits = #pearl
 
 local pearlSupports = require("Data.PearlSupports")
 
@@ -773,15 +774,16 @@ for _, mod in ipairs(pearlMods) do
 	table.insert(pearl, string.format("Variant: %s / %s", mod.slot, mod.gem))
 end
 
--- implicit lines
-local implicitMod = data.itemMods.ItemExclusive["AllResistancesImplicitRing1"]
-table.insert(pearl, getModTagString(implicitMod) .. table.concat(implicitMod, " "))
-
--- non-variant explicit lines
-local pearlBaseMods = { "AllResistancesUniqueRing98", "ElementalDamageUnique__5" }
+-- implicit line, then the non-variant explicit lines
+local pearlBaseMods = { "AllResistancesImplicitRing1", "AllResistancesUniqueRing98", "ElementalDamageUnique__5" }
 for _, modId in ipairs(pearlBaseMods) do
+	-- A LocalExile server's mods can take a modifier out.
 	local mod = data.itemMods.ItemExclusive[modId]
-	table.insert(pearl, getModTagString(mod) .. table.concat(mod, " "))
+	if mod then
+		table.insert(pearl, getModTagString(mod) .. table.concat(mod, " "))
+	elseif modId == "AllResistancesImplicitRing1" then
+		pearl[pearlImplicits] = "Implicits: 0"
+	end
 end
 
 -- variant lines

@@ -1224,10 +1224,30 @@ function SkillsTabClass:ProcessSocketGroup(socketGroup)
 			end
 			calcLib.validateGemLevel(gemInstance)
 			if gemInstance.gemData then
-				gemInstance.reqLevel = grantedEffect.levels[gemInstance.level].levelRequirement
-				gemInstance.reqStr = calcLib.getGemStatRequirement(gemInstance.reqLevel, grantedEffect.support, gemInstance.gemData.reqStr)
-				gemInstance.reqDex = calcLib.getGemStatRequirement(gemInstance.reqLevel, grantedEffect.support, gemInstance.gemData.reqDex)
-				gemInstance.reqInt = calcLib.getGemStatRequirement(gemInstance.reqLevel, grantedEffect.support, gemInstance.gemData.reqInt)
+				self:SetGemRequirements(gemInstance)
+			end
+		end
+	end
+end
+
+function SkillsTabClass:SetGemRequirements(gemInstance)
+	local grantedEffect = gemInstance.grantedEffect or gemInstance.gemData.grantedEffect
+	local level = grantedEffect.levels[gemInstance.level]
+	if not level then return end
+	gemInstance.reqLevel = level.levelRequirement
+	gemInstance.reqStr = calcLib.getGemStatRequirement(gemInstance.reqLevel, grantedEffect.support, gemInstance.gemData.reqStr)
+	gemInstance.reqDex = calcLib.getGemStatRequirement(gemInstance.reqLevel, grantedEffect.support, gemInstance.gemData.reqDex)
+	gemInstance.reqInt = calcLib.getGemStatRequirement(gemInstance.reqLevel, grantedEffect.support, gemInstance.gemData.reqInt)
+end
+
+-- The requirements are of the tree version's gems: with those of a server's mods they can be others.
+function SkillsTabClass:UpdateGemRequirements(treeVersion)
+	if self.requirementsVersion == treeVersion then return end
+	self.requirementsVersion = treeVersion
+	for _, skillSet in pairs(self.skillSets) do
+		for _, socketGroup in ipairs(skillSet.socketGroupList) do
+			for _, gemInstance in ipairs(socketGroup.gemList) do
+				if gemInstance.gemData and gemInstance.reqLevel then self:SetGemRequirements(gemInstance) end
 			end
 		end
 	end
@@ -1421,6 +1441,8 @@ end
 function SkillsTabClass:RestoreUndoState(state)
 	local displayId = isValueInArray(self.socketGroupList, self.displayGroup)
 	wipeTable(self.skillSets)
+	-- They can be from before the tree had its version.
+	self.requirementsVersion = nil
 	for k, v in pairs(state.skillSets) do
 		self.skillSets[k] = v
 	end

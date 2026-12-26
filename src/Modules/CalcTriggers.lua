@@ -605,9 +605,11 @@ local function defaultTriggerHandler(env, config)
 				output.TriggerRateCap = 1 / actionCooldownTickRounded
 			end
 			if config.triggerName == "Doom Blast" and env.build.configTab.input["doomBlastSource"] == "expiration" then
-				local expirationRate = 1 / GlobalCache.cachedData[env.mode][uuid].Env.player.output.Duration
+				-- Without a duration it is over within a server tick.
+				local curseDuration = m_max(GlobalCache.cachedData[env.mode][uuid].Env.player.output.Duration or 0, data.misc.ServerTickTime)
+				local expirationRate = 1 / curseDuration
 				if breakdown and breakdown.EffectiveSourceRate then
-						breakdown.EffectiveSourceRate[1] = s_format("1 / %.2f ^8(source curse duration)", GlobalCache.cachedData[env.mode][uuid].Env.player.output.Duration)
+						breakdown.EffectiveSourceRate[1] = s_format("1 / %.2f ^8(source curse duration)", curseDuration)
 				end
 				if expirationRate > trigRate then
 					env.player.modDB:NewMod("UsesCurseOverlaps", "FLAG", true, "Config")
@@ -1309,11 +1311,13 @@ local configTable = {
 		if not GlobalCache.cachedData[env.mode][uuid] or env.mode == "CALCULATOR" then
 			calcs.buildActiveSkill(env, env.mode, env.player.mainSkill, uuid, {uuid})
 		end
-		env.player.mainSkill.skillData.triggerRateCapOverride = 1 / GlobalCache.cachedData[env.mode][uuid].Env.player.output.Duration
+		-- Without a duration it is over within a server tick.
+		local duration = m_max(GlobalCache.cachedData[env.mode][uuid].Env.player.output.Duration or 0, data.misc.ServerTickTime)
+		env.player.mainSkill.skillData.triggerRateCapOverride = 1 / duration
 		if env.player.breakdown then
 			env.player.breakdown.SkillTriggerRate = {
 				s_format("Shattershard uses duration as pseudo cooldown"),
-				s_format("1 / %.2f ^8(Shattershard duration)", GlobalCache.cachedData[env.mode][uuid].Env.player.output.Duration),
+				s_format("1 / %.2f ^8(Shattershard duration)", duration),
 				s_format("= %.2f ^8per second", env.player.mainSkill.skillData.triggerRateCapOverride),
 			}
 		end

@@ -1490,7 +1490,14 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
 			end
 		elseif self.rarity == "RARE" then
 			self.affixLimit = (((self.type == "Jewel" and not (self.base.subType == "Abyss" and self.corrupted)) or self.type == "Graft") and 4 or 6)
-			if self.prefixes.limit or self.suffixes.limit then
+			local modded = self.base.affixLimits
+			if modded then
+				self.prefixes.limit = m_max((self.prefixes.limit or 0) + modded.prefix, 0)
+				self.suffixes.limit = m_max((self.suffixes.limit or 0) + modded.suffix, 0)
+				self.affixLimit = m_min(self.prefixes.limit + self.suffixes.limit, moddedData.maxAffixes)
+				self.suffixes.limit = m_min(self.suffixes.limit, m_max(m_floor(self.affixLimit / 2), self.affixLimit - self.prefixes.limit))
+				self.prefixes.limit = self.affixLimit - self.suffixes.limit
+			elseif self.prefixes.limit or self.suffixes.limit then
 				self.prefixes.limit = m_max(m_min((self.prefixes.limit or 0) + self.affixLimit / 2, self.affixLimit), 0)
 				self.suffixes.limit = m_max(m_min((self.suffixes.limit or 0) + self.affixLimit / 2, self.affixLimit), 0)
 				self.affixLimit = self.prefixes.limit + self.suffixes.limit
@@ -2101,10 +2108,13 @@ function ItemClass:Craft()
 					if statOrder[order] then
 						-- Combine stats
 						local start = 1
-						statOrder[order].line = statOrder[order].line:gsub("%d+", function(num)
-							local s, e, other = line:find("(%d+)", start)
+						statOrder[order].line = statOrder[order].line:gsub("%d+%.?%d*", function(num)
+							local s, e, other = line:find("(%d+%.?%d*)", start)
+							if not s then return end
 							start = e + 1
-							return tonumber(num) + tonumber(other)
+							-- A full stop after a number is not a part of it.
+							local number, stop = num:match("^(.-)(%.?)$")
+							return tonumber(number) + tonumber((other:gsub("%.$", ""))) .. stop
 						end)
 					else
 						local modLine = { line = line, order = order, type = mod.type, modTags = mod.modTags or { }, fractured = affix.fractured }
@@ -2652,8 +2662,9 @@ function ItemClass:BuildModList()
 			})
 		end
 	end
-	local socketCount = calcLocal(baseList, "SocketCount", "BASE", 0)
-	self.abyssalSocketCount = calcLocal(baseList, "AbyssalSocketCount", "BASE", 0)
+	-- A server's mod can say any number.
+	local socketCount = m_min(calcLocal(baseList, "SocketCount", "BASE", 0), 100)
+	self.abyssalSocketCount = m_min(calcLocal(baseList, "AbyssalSocketCount", "BASE", 0), 100)
 	self.selectableSocketCount = m_max(self.base.socketLimit or 0, #self.sockets) - self.abyssalSocketCount
 	if calcLocal(baseList, "NoSockets", "FLAG", 0) then
 		-- Remove all sockets

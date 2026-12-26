@@ -791,7 +791,15 @@ public sealed class SaveDatabaseTests : IDisposable
             Exec(db, "INSERT INTO item_mods VALUES($i, 0, 'NoPobTextExplicit', 5, '[1]')", ("$i", ring));
             Exec(db, "INSERT INTO item_mods VALUES($i, 1, 'Strength1', 5, '[15]')", ("$i", ring));
             Exec(db, "INSERT INTO item_mods VALUES($i, 2, 'GrantedPassive', 6, '[-22619]')", ("$i", ring)); // unchecked((short)42917)
+            Exec(db, "INSERT INTO item_mods VALUES($i, 3, 'ServersOwn', 5, '[100]')", ("$i", ring));
         });
+        // A bench modifier that a server's mods added.
+        string sync = Path.Combine(_data, "mods", "evrybuildsync");
+        Directory.CreateDirectory(sync);
+        File.WriteAllText(Path.Combine(sync, "modifiers.json"), """{"ServersOwn":["additional_strength"]}""");
+        File.WriteAllText(Path.Combine(sync, "modded.json"), """
+            {"format":1,"changed":{"modifiers":{"ServersOwn":{"hash":900,"name":"Own","domain":9,"type":2,"level":1,"group":"","stats":[["additional_strength",90,110]],"tags":["attribute"]}}}}
+            """);
 
         var reply = RunRequest(new { operation = "import", database = charsPath, account = "alice", name = "EdgeChar" }, out int code);
         Assert.True(code == 0, reply.GetRawText());
@@ -799,10 +807,37 @@ public sealed class SaveDatabaseTests : IDisposable
         var prop = Assert.Single(ringJson.GetProperty("properties").EnumerateArray());
         Assert.Equal("Quality (Defense Modifiers)", prop.GetProperty("name").GetString());
         // The second explicit mod must stay unfractured even though the fractured first explicit had no PoB text, and scales +20% (15 -> 18) from the catalyst.
-        var explicitMod = Assert.Single(ringJson.GetProperty("explicitMods").EnumerateArray());
-        Assert.Equal(JsonValueKind.String, explicitMod.ValueKind);
-        Assert.Equal("+18 to Strength", explicitMod.GetString());
+        var explicitMods = ringJson.GetProperty("explicitMods").EnumerateArray().ToArray();
+        Assert.Equal(2, explicitMods.Length);
+        Assert.Equal(JsonValueKind.String, explicitMods[0].ValueKind);
+        Assert.Equal("+18 to Strength", explicitMods[0].GetString());
+        // So does one that a server's mods added, and it stays a bench modifier.
+        Assert.Contains("additional_strength=120", explicitMods[1].GetProperty("description").GetString());
+        Assert.True(explicitMods[1].GetProperty("flags").GetProperty("crafted").GetBoolean());
         Assert.Equal(["Allocates Whirling Barrier"], ringJson.GetProperty("enchantMods").EnumerateArray().Select(e => e.GetString()));
+
+        string Allocated(string value, string passives)
+        {
+            WithDb(charsPath, db => Exec(db, "UPDATE item_mods SET stat_values = $v WHERE mod = 'GrantedPassive'", ("$v", value)));
+            string folder = Directory.CreateDirectory(Path.Combine(_data, "mods", "evrybuildsync")).FullName;
+            File.WriteAllText(Path.Combine(folder, "modded.json"), $"{{\"format\":1,\"changed\":{{\"passives\":{{{passives}}}}}}}");
+            var own = RunRequest(new { operation = "import", database = charsPath, account = "alice", name = "EdgeChar" }, out _);
+            var item = own.GetProperty("character").GetProperty("equipment")[0];
+            return item.TryGetProperty("enchantMods", out var lines) && lines.GetArrayLength() > 0 ? lines[0].GetString()!
+                : string.Join("\n", own.GetProperty("warnings").EnumerateArray().Select(w => w.GetString()));
+        }
+        Assert.Equal("Allocates Whirling Wall", Allocated("[-22619]", "\"barrier\":{\"skill\":42917,\"name\":\"Whirling Wall\"}"));
+        Assert.Equal("Allocates Forged Heart", Allocated("[-3526]", "\"own\":{\"skill\":62010,\"name\":\"Forged Heart\"}"));
+        Assert.Contains("allocates passive 62010", Allocated("[-3526]", ""));
+        // Forbidden Flesh has the name in a text of its own, where "$" would be a mark of the replacement.
+        string mods = Path.Combine(_data, "tables", "Mods.json");
+        File.WriteAllText(mods, File.ReadAllText(mods).Replace("GrantedPassive", "PuzzlePieceGreatTangleUnique__1"));
+        WithDb(charsPath, db => Exec(db, "UPDATE item_mods SET mod = 'PuzzlePieceGreatTangleUnique__1', stat_values = '[-3526]' WHERE mod = 'GrantedPassive'"));
+        Assert.Equal("Allocates Cost $& if you have the matching modifier on Forbidden Flame", Allocated("[-3526]", "\"own\":{\"skill\":62010,\"name\":\"Cost $&\"}"));
+
+        WithDb(charsPath, db => { Exec(db, "ALTER TABLE items ADD COLUMN custom_name TEXT"); Exec(db, "UPDATE items SET rarity = 3, custom_name = $n", ("$n", "Own\nThing\a")); });
+        var named = RunRequest(new { operation = "import", database = charsPath, account = "alice", name = "EdgeChar" }, out _);
+        Assert.Equal("OwnThing", named.GetProperty("character").GetProperty("equipment")[0].GetProperty("name").GetString());
     }
 
     // ---------------------------------------------------------------- Item Preview, Copy Command & Item Send Tests

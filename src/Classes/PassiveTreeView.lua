@@ -1443,11 +1443,11 @@ function PassiveTreeViewClass:AddNodeName(tooltip, node, build)
 		tooltip:AddLine(fontSizeBig, string.format("^7Cluster node index: %d, size: %d, large index: %d, medium index: %d", index, size, large, medium), "FONTIN")
 	end
 	if node.type == "Socket" and node.nodesInRadius then
-		local attribTotals = { }
+		local attribTotals = { Str = 0, Dex = 0, Int = 0 }
 		for nodeId in pairs(node.nodesInRadius[2]) do
 			local specNode = build.spec.nodes[nodeId]
 			for _, attrib in ipairs{"Str","Dex","Int"} do
-				attribTotals[attrib] = (attribTotals[attrib] or 0) + specNode.finalModList:Sum("BASE", nil, attrib)
+				attribTotals[attrib] = attribTotals[attrib] + specNode.finalModList:Sum("BASE", nil, attrib)
 			end
 		end
 		tooltip:AddSeparator(14)

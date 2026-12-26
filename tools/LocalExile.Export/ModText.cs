@@ -14,8 +14,19 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
     internal sealed record Line(ModSection Section, string Text);
 
     /// <summary>A modifier for these indices of the given lines. OutsideRoll: a value beyond the native roll, which
-    /// catalysts and magnitude modifiers can cause; the value is kept.</summary>
-    internal sealed record Found(ItemMod Mod, IReadOnlyList<int> Lines, bool OutsideRoll);
+    /// catalysts and magnitude modifiers can cause; the value is kept. Astray: numbers
+    /// that say nothing about the stats, with the game's in their place.
+    /// Untold: the stats that no number says anything about; they have the game's value.
+    /// Unread: the text has a fixed number that no stat took.</summary>
+    internal sealed record Found(ItemMod Mod, IReadOnlyList<int> Lines, bool OutsideRoll,
+        IReadOnlyList<(double Now, double Was)> Astray, IReadOnlyList<int> Untold, bool Unread)
+    {
+        public bool Lost => Astray.Count > 0;
+    }
+
+    /// <summary>What a text says of a modifier. Precision: how far each value can be from what the server saves, as the text
+    /// can show a stat in larger units. Shown: the number itself, for a fixed value in units the game has for it.</summary>
+    internal sealed record Reading(IReadOnlyList<int> Values, IReadOnlyList<double> Precision, IReadOnlyList<double?> Shown, IReadOnlyList<int> Untold, IReadOnlyList<int> Lines);
 
     sealed record Entry(string Id, string[] Lines);
     sealed record Token(double Low, double High)
@@ -23,15 +34,17 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         public bool Holds(double value) => value >= Math.Min(Low, High) - 1e-6 && value <= Math.Max(Low, High) + 1e-6;
         public double Distance(double value) => Math.Max(0, Math.Max(Math.Min(Low, High) - value, value - Math.Max(Low, High)));
     }
-    sealed record Candidate(Entry Entry, ModCatalog.Mod Mod, ModSection Section, int[] Lines, int[] Values, bool Outside, double Distance);
+    sealed record Candidate(Entry Entry, ModCatalog.Mod Mod, ModSection Section, int[] Lines, int[] Values, bool Outside, double Distance, (double, double)[] Astray, int[] Untold, bool Unread, double[] Precision, double?[] Shown);
 
     static readonly Regex Number = new(@"([+-]?)\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)|[+-]?\d+(?:\.\d+)?", RegexOptions.CultureInvariant);
-    static readonly Lazy<ModText> Bundled = new(() =>
+    static readonly Lazy<ModText> Bundled = new(() => new(Read<Dictionary<string, string[]>>("mod-text.json")));
+
+    static T Read<T>(string name)
     {
-        using var stream = typeof(ModText).Assembly.GetManifestResourceStream("mod-text.json")
-            ?? throw new InvalidOperationException("The bundled modifier text is missing.");
-        return new(JsonSerializer.Deserialize<Dictionary<string, string[]>>(stream)!);
-    });
+        using var stream = typeof(ModText).Assembly.GetManifestResourceStream(name)
+            ?? throw new InvalidOperationException($"The bundled {name} is missing.");
+        return JsonSerializer.Deserialize<T>(stream)!;
+    }
 
     public static ModText Embedded => Bundled.Value;
 
@@ -51,32 +64,68 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         return new Token(sign * Parse(m.Groups[2].Value), sign * Parse(m.Groups[3].Value));
     });
 
+    internal static IEnumerable<double> Numbers(string line) => Tokens(line).SelectMany(t => new[] { t.Low, t.High });
+
     static IEnumerable<double> Values(string line) => Number.Matches(line).Select(m => Parse(m.Value));
 
     /// <summary>The best modifiers for these lines. Each line is used at most once; a line no modifier fits is left out.</summary>
-    public IReadOnlyList<Found> Resolve(IReadOnlyList<Line> lines, ItemCatalog.BaseType type, Item item, ModCatalog mods)
+    public IReadOnlyList<Found> Resolve(IReadOnlyList<Line> lines, ItemCatalog.BaseType type, Item item, ModCatalog mods, ModdedMods? modded = null,
+        IReadOnlySet<(ModSection Section, string Id)>? own = null)
     {
         var candidates = new List<Candidate>();
         var seen = new HashSet<(string, ModSection)>();
         foreach (var line in lines)
             foreach (var entry in byWording.Value[Wording(line.Text)])
-                if (seen.Add((entry.Id, line.Section)) && mods.ById(entry.Id) is { } mod && Match(entry, mod, line.Section, lines) is { } candidate)
+                if (seen.Add((entry.Id, line.Section)) && mods.ById(entry.Id) is { } mod && modded?.Keeps(mod) != false && Match(entry, mod, line.Section, lines) is { } candidate)
                     candidates.Add(candidate);
         var used = new HashSet<int>();
         var result = new List<Found>();
         // What a modifier does outranks how well its roll fits: "+397 to Armour" on a body armour is the item's own armour
         // even when a catalyst lifts it past every local roll, and an in-range global armour stat would be a different item.
-        foreach (var candidate in candidates.OrderByDescending(c => DomainFit(c.Mod, type)).ThenByDescending(c => LocalFit(c.Mod, type))
+        // Before all of that come the modifiers a unique is known to have: two of its lines can read as a hybrid of the game.
+        foreach (var candidate in candidates.OrderByDescending(c => own?.Contains((c.Section, c.Mod.Id.ToLowerInvariant())) == true)
+            .ThenByDescending(c => DomainFit(c.Mod, type)).ThenByDescending(c => LocalFit(c.Mod, type))
             .ThenByDescending(c => SectionFits(c.Mod, c.Section, item))
             .ThenBy(c => c.Outside).ThenByDescending(c => c.Lines.Length).ThenBy(c => c.Distance)
-            .ThenBy(c => c.Mod.Stats.Sum(s => (long)Math.Abs(s.Max - s.Min)))
+            .ThenBy(c => c.Mod.Stats.Sum(s => Math.Abs((long)s.Max - s.Min)))
             .ThenByDescending(c => c.Mod.WeightFor(type.Tags) > 0).ThenByDescending(c => c.Mod.Level).ThenBy(c => c.Mod.Id, StringComparer.Ordinal))
         {
             if (candidate.Lines.Any(used.Contains)) continue;
             used.UnionWith(candidate.Lines);
-            result.Add(new(new(candidate.Section, candidate.Mod.Hash, candidate.Values), candidate.Lines, candidate.Outside));
+            result.Add(new(new(candidate.Section, candidate.Mod.Hash, candidate.Values), candidate.Lines, candidate.Outside, candidate.Astray, candidate.Untold, candidate.Unread));
         }
         return result;
+    }
+
+    // No item has as many lines of one wording as it takes to get here.
+    const int MostReadings = 1000;
+
+    /// <summary>All that these lines can say of one of the game's modifiers, each choice of lines once: another stat can have the
+    /// same wording, in a line of its own. None when they don't have it.</summary>
+    public IEnumerable<Reading> Readings(ModCatalog.Mod mod, ModSection section, IReadOnlyList<Line> lines)
+    {
+        if (!entries.TryGetValue(mod.Id, out var texts)) yield break;
+        var entry = new Entry(mod.Id, texts);
+        string[] wordings = [.. texts.Select(Wording)];
+        string?[] own = [.. lines.Select(l => l.Section == section ? Wording(l.Text) : null)];
+        int[][] places = [.. wordings.Select(w => Enumerable.Range(0, own.Length).Where(i => own[i] == w).ToArray())];
+        // Without a line for each text there is nothing to choose.
+        if (Enumerable.Range(0, wordings.Length).Any(i => places[i].Length < wordings.Count(w => w == wordings[i]))) yield break;
+        var chosen = new int[wordings.Length];
+        foreach (bool _ in Choices(0).Take(MostReadings))
+            if (Read(entry, mod, section, [.. chosen], lines) is { } found) yield return new(found.Values, found.Precision, found.Shown, found.Untold, found.Lines);
+
+        // Two texts of the modifier with one wording take two lines, in either order. There is a line for each, so every choice ends in one.
+        IEnumerable<bool> Choices(int at)
+        {
+            if (at == chosen.Length) { yield return true; yield break; }
+            foreach (int place in places[at])
+            {
+                if (Array.IndexOf(chosen, place, 0, at) >= 0) continue;
+                chosen[at] = place;
+                foreach (bool choice in Choices(at + 1)) yield return choice;
+            }
+        }
     }
 
     // A modifier's Domain says which items it belongs to; 9 is the crafting bench's. Wording alone can repeat across them.
@@ -108,19 +157,70 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
             if (index < 0) return null;
             chosen.Add(index);
         }
+        return Read(entry, mod, section, [.. chosen], lines);
+    }
+
+    static Candidate? Read(Entry entry, ModCatalog.Mod mod, ModSection section, int[] chosen, IReadOnlyList<Line> lines)
+    {
         var tokens = entry.Lines.SelectMany(Tokens).ToArray();
         var numbers = chosen.SelectMany(i => Values(lines[i].Text)).ToArray();
         if (tokens.Length != numbers.Length) return null;
-        return StatValues(mod, tokens, numbers) is { } values ? new(entry, mod, section, [.. chosen], values,
+        return StatValues(mod, tokens, numbers) is var (values, astray, untold, unread, precision, shown) ? new(entry, mod, section, chosen, values,
             Enumerable.Range(0, tokens.Length).Any(i => !tokens[i].Holds(numbers[i])),
-            Enumerable.Range(0, tokens.Length).Sum(i => tokens[i].Distance(numbers[i]))) : null;
+            Enumerable.Range(0, tokens.Length).Sum(i => tokens[i].Distance(numbers[i])), astray, untold, unread, precision, shown) : null;
     }
 
-    static int[]? StatValues(ModCatalog.Mod mod, Token[] tokens, double[] numbers)
+    // From scripts/generate-mod-text.py: by stat, how many of what is saved are 1 of what is shown, and the decimals it is rounded to.
+    static readonly Lazy<Dictionary<string, Dictionary<int, int?>>> Units = new(() => Read<Dictionary<string, Dictionary<int, int?>>>("stat-units.json"));
+
+    /// <summary>How many of what the server saves are 1 of the number shown for it, and how far that number can be off. Null when
+    /// it can't be the stat's: the game shows few stats in other units, and any number can be a tenth of another by chance.</summary>
+    internal static (double Per, double Near)? Unit(ModCatalog.ModStat stat, double shown) => Unit(stat.Id, stat.Min, shown);
+
+    static (double Per, double Near)? Unit(string stat, double saved, double shown)
+    {
+        saved = Math.Abs(saved);
+        shown = Math.Abs(shown);
+        if (saved == 0 || shown == 0) return null;
+        if (Math.Abs(saved - shown) < 1e-6) return (1, 1e-6);
+        foreach (var (unit, decimals) in Units.Value.GetValueOrDefault(stat) ?? [])
+        {
+            // 320 for each minute is 5.3 for each second. Without decimals the rest can be cut off.
+            double near = decimals switch { null => 1e-6, 0 => 1, int some => 0.5 * Math.Pow(10, -some) + 1e-6 };
+            if (Math.Abs(saved / unit - shown) < near) return (unit, near);
+        }
+        return null;
+    }
+
+    /// <summary>Whether this is the number shown for a value of the stat in one of its units. Where the game doesn't round,
+    /// a crafted item still has two decimals.</summary>
+    internal static bool Shows(string stat, long value, double number) => (Units.Value.GetValueOrDefault(stat) ?? []).Any(u =>
+    {
+        double shown = Math.Abs((double)value) / u.Key, off = Math.Abs(shown - Math.Abs(number));
+        return u.Value switch
+        {
+            null => off < 0.005 + 1e-9,
+            0 => off < 1,
+            int decimals => Math.Abs(Math.Round(shown, decimals, MidpointRounding.AwayFromZero) - Math.Abs(number)) < 1e-6,
+        };
+    });
+
+    // A chance of 100% that the text doesn't show is none of its numbers: "Cast Level 20 Fire Burst on Hit".
+    static bool Unshown(ModCatalog.ModStat stat) => stat.Min == 100 && stat.Id.Contains('%') && !Units.Value.ContainsKey(stat.Id);
+
+    static (int[] Values, (double, double)[] Astray, int[] Untold, bool Unread, double[] Precision, double?[] Shown)? StatValues(ModCatalog.Mod mod, Token[] tokens, double[] numbers)
     {
         var free = Enumerable.Range(0, tokens.Length).ToList();
         var values = new int?[mod.Stats.Count];
-        static int Whole(double value) => checked((int)Math.Round(value, MidpointRounding.AwayFromZero));
+        var precision = new double[mod.Stats.Count];
+        var shown = new double?[mod.Stats.Count];
+        // Null: more than an item can save.
+        static int? Whole(double value) => Math.Round(value, MidpointRounding.AwayFromZero) is >= int.MinValue and <= int.MaxValue and var whole ? (int)whole : null;
+        // Texts have one decimal or more in larger units, and both the range and the roll in it are rounded.
+        static double Within(double scale) => Math.Abs(scale) > 1 + 1e-6 ? Math.Abs(scale) * 0.0999 : 0;
+        // For a roll of the server where the game has one number: the range and the roll in it are rounded to the decimals of the
+        // text, which are two where the game doesn't round. Seconds have fewer on an item.
+        static double Off((double Per, double Near) unit) => unit.Per * (unit.Near > 1e-5 ? 2 * unit.Near : unit.Per > 100 ? 0.0999 : 0.01) + 0.5;
         // A displayed range equal to the stat's, or its negative ("reduced" shows a negative stat as a positive number).
         for (int s = 0; s < values.Length; s++)
         {
@@ -130,7 +230,8 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
             {
                 int token = free.FirstOrDefault(i => tokens[i].Low != tokens[i].High && Same(tokens[i], stat, sign), -1);
                 if (token < 0) continue;
-                values[s] = Whole(sign * numbers[token]); free.Remove(token);
+                if (Whole(sign * numbers[token]) is not { } value) return null;
+                values[s] = value; free.Remove(token);
                 break;
             }
         }
@@ -141,11 +242,59 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
             if (values[s] is not null || stat.Min == stat.Max) continue;
             int token = free.FirstOrDefault(i => tokens[i].Low != tokens[i].High, -1);
             if (token < 0) return null;
-            double share = (numbers[token] - tokens[token].Low) / (tokens[token].High - tokens[token].Low);
-            values[s] = Whole(stat.Min + (stat.Max - stat.Min) * share); free.Remove(token);
+            double scale = (stat.Max - (double)stat.Min) / (tokens[token].High - tokens[token].Low);
+            double result = stat.Min + scale * (numbers[token] - tokens[token].Low);
+            precision[s] = Within(scale);
+            // Both ends of the range are rounded, which adds up outside of it. There it is the unit that counts.
+            if (!tokens[token].Holds(numbers[token]) && Unit(stat.Id, stat.Min, tokens[token].Low) is { Per: > 1 } low
+                && Unit(stat.Id, stat.Max, tokens[token].High) is { } high && low == high)
+            {
+                scale = low.Per * Math.Sign(stat.Min) * Math.Sign(tokens[token].Low);
+                (result, precision[s]) = (scale * numbers[token], Math.Max(Within(low.Per), low.Per * low.Near));
+            }
+            if (Whole(result) is not { } value) return null;
+            values[s] = value; free.Remove(token);
         }
-        for (int s = 0; s < values.Length; s++) values[s] ??= mod.Stats[s].Min;
-        return [.. values.Select(v => v!.Value)];
+        // A fixed number that is not the game's: a catalyst or a server's mod raised it.
+        for (int s = 0; s < values.Length; s++)
+        {
+            var stat = mod.Stats[s];
+            if (values[s] is not null || stat.Min == 0) continue;
+            foreach (int sign in new[] { 1, -1 })
+            {
+                int token = free.FirstOrDefault(i => tokens[i].Low == tokens[i].High && Math.Abs(sign * tokens[i].Low - stat.Min) < 1e-6, -1);
+                if (token < 0) continue;
+                if (Whole(sign * numbers[token]) is not { } value) return null;
+                values[s] = value; free.Remove(token);
+                break;
+            }
+        }
+        // The only one left can be in other units: 20 seconds for 20000.
+        bool Changed(int token) => Math.Abs(numbers[token] - tokens[token].Low) > 1e-6;
+        int[] changed = [.. free.Where(i => tokens[i].Low == tokens[i].High && Changed(i))];
+        bool Hidden(int s) => values[s] is null && Unshown(mod.Stats[s]);
+        bool InUnits(int s, int token) => Unit(mod.Stats[s], tokens[token].Low) is { Per: > 1 };
+        int[] left = [.. Enumerable.Range(0, values.Length).Where(s => values[s] is null && mod.Stats[s].Min != 0 && !Hidden(s))];
+        // Of several, the one whose units the text has: some do things that no number is about.
+        if (left.Length > 1 && free.Where(i => tokens[i].Low == tokens[i].High).ToArray() is [var single] && left.Where(s => InUnits(s, single)).ToArray() is [var inUnits]) left = [inUnits];
+        // Next to such a chance the number can also be of nothing here.
+        bool alone = !Enumerable.Range(0, values.Length).Any(Hidden);
+        if (changed is [var last] && left is [var only] && tokens[last].Low != 0 && (alone || InUnits(only, last)))
+        {
+            // The unit itself where it is known: the game's own number is rounded too, 20 for each minute is 0.3 for each second.
+            var unit = Unit(mod.Stats[only], tokens[last].Low);
+            double scale = unit is { } known ? known.Per * Math.Sign(mod.Stats[only].Min) * Math.Sign(tokens[last].Low) : mod.Stats[only].Min / tokens[last].Low;
+            // The same as before: the number is of something else, or too close to tell.
+            if (Whole(scale * numbers[last]) is { } value && value != mod.Stats[only].Min)
+            { values[only] = value; free.Remove(last); (precision[only], shown[only]) = unit is { Per: > 1 } larger ? (Off(larger), (double?)numbers[last]) : (Within(scale), null); }
+        }
+        // Or still the game's number, in other units: 1.6% for a leech of 160.
+        else if (left is [var same] && free.Where(i => tokens[i].Low == tokens[i].High).ToArray() is [var number] && !Changed(number) && tokens[number].Low != 0
+            && Unit(mod.Stats[same], tokens[number].Low) is { Per: > 1 } own) { values[same] = mod.Stats[same].Min; free.Remove(number); (precision[same], shown[same]) = (Off(own), numbers[number]); }
+        int[] untold = [.. Enumerable.Range(0, values.Length).Where(s => values[s] is null)];
+        foreach (int s in untold) values[s] = mod.Stats[s].Min;
+        return ([.. values.Select(v => v!.Value)], [.. free.Where(i => tokens[i].Low == tokens[i].High && Changed(i)).Select(i => (numbers[i], tokens[i].Low))], untold,
+            free.Any(i => tokens[i].Low == tokens[i].High), precision, shown);
     }
 
     /// <summary>
@@ -230,8 +379,8 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
                 if (!double.IsNaN(sign[t])) shown = sign[t] * value;
                 else
                 {
-                    bool inverted = (tokens[t].Low + tokens[t].High < 0) != (row.Min + row.Max < 0);
-                    double share = (value - row.Min) / (double)(row.Max - row.Min);
+                    bool inverted = (tokens[t].Low + tokens[t].High < 0) != ((long)row.Min + row.Max < 0);
+                    double share = (value - (double)row.Min) / (row.Max - (double)row.Min);
                     shown = inverted
                         ? tokens[t].High - (tokens[t].High - tokens[t].Low) * share
                         : tokens[t].Low + (tokens[t].High - tokens[t].Low) * share;

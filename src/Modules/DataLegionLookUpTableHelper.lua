@@ -219,6 +219,8 @@ local function repairLUTs()
 end
 
 local function readLUT(seed, nodeID, jewelType)
+	-- A passive a server's mod added isn't in Glorious Vanity's data.
+	if jewelType == 1 and not (data.nodeIDList[nodeID] and data.nodeIDList[nodeID].index) then return { } end
 	loadTimelessJewel(jewelType, nodeID)
 	if jewelType == 1 then
 		assert(next(data.timelessJewelLUTs[jewelType].data), "Error occurred loading Glorious Vanity data")

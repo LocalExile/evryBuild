@@ -6,15 +6,53 @@ sealed class ItemCatalog
     readonly Lazy<Dictionary<int, GemType>> gems;
     readonly Lazy<Dictionary<int, BaseDefences>> defences;
     public ModCatalog Mods { get; }
-    public ItemCatalog(string folder)
+    /// <summary>The game's own, whose ranges PoB's texts have.</summary>
+    public ModCatalog GameMods { get; }
+
+    /// <summary>With the server's values for what no number of the text says, such as the radius of a jewel. Rolled: the server
+    /// rolls one of them, and the highest is used. Unshown: the text has a number that can be meant for one of them.</summary>
+    internal ModText.Found WithServerValues(ModText.Found found, out bool rolled, out bool unshown)
     {
-        Mods = new(folder); rows = new(() => Load(folder, Mods));
+        rolled = unshown = false;
+        if (Modded is null || GameMods.ByHash(found.Mod.Hash) is not { } game || Mods.ById(game.Id) is not { } own || own.Stats.Count != game.Stats.Count) return found;
+        int[] values = [.. found.Mod.Values];
+        var changed = new List<int>();
+        foreach (int i in found.Untold)
+        {
+            var (now, was) = (own.Stats[i], game.Stats[i]);
+            if ((now.Min, now.Max) == (was.Min, was.Max)) continue;
+            changed.Add(i);
+            // One number can be of two stats, such as what a curse of nearby enemies does and shows.
+            int twin = Enumerable.Range(0, values.Length).FirstOrDefault(t => !found.Untold.Contains(t) && Math.Abs((long)was.Min) > 1
+                && (game.Stats[t].Min, game.Stats[t].Max, own.Stats[t].Min, own.Stats[t].Max) == (was.Min, was.Max, now.Min, now.Max), -1);
+            if (twin >= 0) { values[i] = values[twin]; continue; }
+            values[i] = now.Max;
+            rolled |= now.Min != now.Max;
+            unshown |= found.Unread && now.Min == now.Max;
+        }
+        // The server can have it under another number.
+        return found with { Mod = new(found.Mod.Section, own.Hash, values), Astray = [.. found.Astray.Where(n => !changed.Any(i => Says(n, game.Stats[i], own.Stats[i])))] };
+    }
+
+    /// <summary>Whether a number that was the game's value of a stat is now the server's, in a unit the game shows it in.</summary>
+    static bool Says((double Now, double Was) number, ModCatalog.ModStat was, ModCatalog.ModStat now)
+    {
+        if (ModText.Unit(was, number.Was) is not { } unit) return false;
+        double scale = Math.Sign(number.Was) * Math.Sign(was.Min) / unit.Per;
+        double low = now.Min * scale, high = now.Max * scale;
+        return number.Now >= Math.Min(low, high) - unit.Near && number.Now <= Math.Max(low, high) + unit.Near;
+    }
+    /// <summary>What the server's mods changed, which the rows here have then. Null: the game's own rows.</summary>
+    public ModdedMods? Modded { get; }
+    public ItemCatalog(string folder, ModdedMods? modded = null)
+    {
+        Modded = modded; GameMods = new(folder); Mods = modded is null ? GameMods : new(folder, modded: modded); rows = new(() => Load(folder, Mods, modded));
         gems = new(() => LoadGems(folder, false)); defences = new(() => LoadDefences(folder));
     }
     public string? Error => rows.Value.Error;
     public IReadOnlyList<BaseType> All => rows.Value.Rows;
     public GemType? Gem(BaseType type) => gems.Value.GetValueOrDefault(type.Row);
-    public BaseDefences? Defences(BaseType type) => defences.Value.TryGetValue(type.Row, out var value) ? value : null;
+    public BaseDefences? Defences(BaseType type) => Modded?.Bases.GetValueOrDefault(type.Id)?.Defences is { } own ? own : defences.Value.TryGetValue(type.Row, out var value) ? value : null;
     public IEnumerable<int> GemEffects(Item gem)
     {
         var type = All.FirstOrDefault(t => t.Hash == gem.TypeHash);
@@ -35,6 +73,9 @@ sealed class ItemCatalog
 
         /// <summary>BaseItemTypes ModDomain: the Mods.dat Domain its affixes come from (1 items, 2 flasks, …).</summary>
         public int ModDomain { get; init; } = 1;
+
+        /// <summary>The game's name, where a mod of the server gave it another one.</summary>
+        public string? GameName { get; init; }
 
         /// <summary>Its ItemClasses row (-1 unknown): the worn item's weapon type the client checks skills against is this
         /// row + 1 (11-skills.md "Weapon restrictions").</summary>
@@ -193,7 +234,7 @@ sealed class ItemCatalog
         }
         return result;
     }
-    private static (List<BaseType>, string?) Load(string folder, ModCatalog mods)
+    private static (List<BaseType>, string?) Load(string folder, ModCatalog mods, ModdedMods? modded)
     {
         using var basesDoc = ClientData.TryReadTable(folder, "BaseItemTypes");
         using var visualsDoc = ClientData.TryReadTable(folder, "ItemVisualIdentity");
@@ -265,6 +306,7 @@ sealed class ItemCatalog
                 ClassRow = r.GetProperty("ItemClassesKey") is { ValueKind: JsonValueKind.Number } cr ? cr.GetInt32() : -1,
             });
         }
+        if (modded is not null) rows = [.. rows.Select(type => modded.Apply(type, mods))];
         return (rows, null);
     }
 }

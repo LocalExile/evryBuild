@@ -236,7 +236,6 @@ end
 data.misc = { -- magic numbers
 	ServerTickTime = 0.033,
 	ServerTickRate = 1 / 0.033,
-	AccuracyPerDexBase = 2,
 	LowPoolThreshold = 0.5,
 	TemporalChainsEffectCap = 75,
 	BuffExpirationSlowCap = 0.25,
@@ -713,6 +712,7 @@ data.essences = LoadModule("Data/Essence")
 data.veiledMods = LoadModule("Data/ModVeiled")
 data.beastCraft = LoadModule("Data/BeastCraft")
 data.necropolisMods = LoadModule("Data/ModNecropolis")
+moddedData:PatchModifiers(data)
 data.crucible = LoadModule("Data/Crucible")
 data.pantheons = LoadModule("Data/Pantheons")
 data.costs = LoadModule("Data/Costs")
@@ -872,6 +872,14 @@ for k, v in pairs(data.vestigialModMappings) do
 end
 -- Cluster jewel data
 data.clusterJewels = LoadModule("Data/ClusterJewels")
+-- A LocalExile server lets any size have the small passives of another: they work, but no list offers them.
+do
+	local skills = { }
+	for _, jewel in pairs(data.clusterJewels.jewels) do
+		for id, skill in pairs(jewel.skills) do skills[id] = skill end
+	end
+	for _, jewel in pairs(data.clusterJewels.jewels) do setmetatable(jewel.skills, { __index = skills }) end
+end
 
 -- Create a quick lookup cache from cluster jewel skill to the notables which use that skill
 ---@type table<string, table<string>>
@@ -1241,6 +1249,7 @@ data.itemBases = { }
 for _, type in pairs(itemTypes) do
 	LoadModule("Data/Bases/" .. type)(data.itemBases)
 end
+moddedData:PatchBases(data)
 
 ---@class ItemBaseEntry
 ---@field label string
@@ -1500,4 +1509,6 @@ LoadModule("Data/Uniques/Special/New")
 local mapFile = io.open("Data/ModFoulbornMap.jsonc", "r")
 data.foulbornMap = dkjson.decode(mapFile:read("*a"))
 mapFile:close()
+moddedData:PatchUniques(data)
+moddedData:PatchSkills(data)
 data.flavourText = LoadModule("Data/FlavourText")

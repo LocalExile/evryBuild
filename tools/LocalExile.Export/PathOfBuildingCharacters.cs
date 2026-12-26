@@ -27,7 +27,7 @@ static class PathOfBuildingCharacters
         var warnings = new List<string>();
         if (tree.ClassId != (int)build.Class)
             throw new ArgumentException("The build's class does not match its selected passive tree.");
-        if (tree.Version is { Length: > 0 } version && version is not "3_29" and not "3.29")
+        if (tree.Version is { Length: > 0 } version && version is not ("3_29" or "3.29" or "3_29_modded"))
             throw new ArgumentException($"The selected passive tree targets {version}; this server requires 3_29.");
         if (tree.AscendancyId != 0 || tree.SecondaryAscendancyId != 0
             || !string.IsNullOrEmpty(build.Ascendancy) && !build.Ascendancy.Equals("None", StringComparison.OrdinalIgnoreCase))

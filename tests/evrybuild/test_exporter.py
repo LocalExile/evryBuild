@@ -168,6 +168,12 @@ class ExportTests(ExportBase):
             with self.subTest(code=code): self.assertFalse(self.request(code=code)['ok'])
         self.assertEqual(before,self.state())
 
+    def test_a_build_of_the_modded_tree_version_is_taken(self):
+        self.assertTrue(self.request(code=XML.replace('3_29','3_29_modded'))['ok'])
+        # An ascendancy that a mod added to the three of a class.
+        reply=self.request(code=XML.replace('3_29','3_29_modded').replace('ascendClassId="0"','ascendClassId="4" ascendancy="Own"'))
+        self.assertTrue(reply['ok'],reply); self.assertTrue(any('Skipped ascendancy' in w for w in reply['warnings']),reply['warnings'])
+
     def test_full_account_is_refused_before_conversion(self):
         with connect(self.database) as db:
             for n in range(24): db.execute('INSERT INTO account_characters VALUES(?,?,?,?,?)',(str(uuid.uuid4()),self.account,'Slot'+str(n),'2026-01-01','{}'))
@@ -261,6 +267,128 @@ class ItemSendTests(ExportBase):
         reply=self.request('inspect')
         self.assertEqual([{'name':'Witch','level':90,'league':'Standard'}],reply['characters'])
 
+    def test_items_a_servers_mods_changed_are_taken_with_its_numbers(self):
+        def stats(low,high): return {**{f'StatsKey{i}':0 if i==1 else None for i in range(1,9)},**{f'Stat{i}{end}':value if i==1 else 0 for i in range(1,9) for end,value in (('Min',low),('Max',high))}}
+        self.table('Stats',[{'Id':'base_maximum_life','IsLocal':False}])
+        self.table('Mods',[dict(Id='IncreasedLife1',HASH16=77,Name='Hale',Domain=1,GenerationType=1,Level=1,Families=[],SpawnWeight_TagsKeys=[],SpawnWeight_Values=[],
+            GenerationWeight_TagsKeys=[],GenerationWeight_Values=[],IsEssenceOnlyModifier=False,**stats(3,9))])
+        item='Rarity: MAGIC\nIron Ring\nCrafted: true\nPrefix: {range:0.5}IncreasedLife1\nLevelReq: 30\nImplicits: 0\n{prefix}+205 to maximum Life'
+        self.assertIn('level requirement 30',self.send(item=item)['error'])
+        folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
+        (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{'baseLevels':{'Metadata/Items/IronRing':{'name':'Iron Ring','level':30}},
+            'modifiers':{'IncreasedLife1':{'hash':77,'name':'Hale','domain':1,'type':1,'level':1,'group':'','stats':[['base_maximum_life',200,210]]}}}}))
+        preview=self.send(item=item)
+        self.assertTrue(preview['ok'],preview); self.assertFalse(any('level' in w for w in preview['warnings']),preview['warnings'])
+        self.assertTrue(self.send('item-send',item=item,previewKey=preview['previewKey'])['ok'])
+        self.assertIn('[205]',json.dumps(self.saved()['Inventories']))
+        # The planner can have other numbers than the server by now.
+        self.assertTrue(self.send(item=item.replace('30','40'))['ok'])
+
+    def test_the_level_of_a_unique_that_only_the_server_has_is_told(self):
+        self.table('Words',[{'Text':'Fixture','HASH32':5,'Wordlist':6}]); self.table('UniqueStashLayout',[{'WordsKey':0,'ItemVisualIdentityKey':0}])
+        item='Rarity: UNIQUE\nFixture\nIron Ring\nLevelReq: 30\nImplicits: 0'
+        self.assertIn('level requirement 30',self.send(item=item)['error'])
+        folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
+        for changed in ({'uniqueLevels':{'Fixture':{'name':'Fixture','base':'Iron Ring','level':30}}},{'uniques':{'Fixture':{'name':'Fixture','base':'Iron Ring','class':'Ring','implicits':[],'mods':[],'groups':[]}}}):
+            (folder/'modded.json').write_text(json.dumps({'format':1,'changed':changed})); preview=self.send(item=item)
+            self.assertTrue(preview['ok'],preview); self.assertTrue(any('level' in w for w in preview['warnings']),preview['warnings'])
+
+    def test_a_crafted_affix_the_server_changed_or_removed_is_told(self):
+        def stats(low,high): return {**{f'StatsKey{i}':0 if i==1 else None for i in range(1,9)},**{f'Stat{i}{end}':value if i==1 else 0 for i in range(1,9) for end,value in (('Min',low),('Max',high))}}
+        self.table('Stats',[{'Id':'base_maximum_life','IsLocal':False}])
+        self.table('Mods',[dict(Id='IncreasedLife1',HASH16=77,Name='Hale',Domain=1,GenerationType=1,Level=1,Families=[],SpawnWeight_TagsKeys=[],SpawnWeight_Values=[],
+            GenerationWeight_TagsKeys=[],GenerationWeight_Values=[],IsEssenceOnlyModifier=False,**stats(10,24))])
+        item='Rarity: MAGIC\nIron Ring\nCrafted: true\nPrefix: {range:0.5}IncreasedLife1\nImplicits: 0\n{prefix}+17 to maximum Life'
+        folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
+        def server(**data): (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{},**data}))
+        def life(low,high): return {'modifiers':{'IncreasedLife1':{'hash':77,'name':'Hale','domain':1,'type':1,'level':1,'group':'','stats':[['base_maximum_life',low,high]]}}}
+        def told(text): return [w for w in self.send(item=text)['warnings'] if 'IncreasedLife1' in w]
+        server(); self.assertEqual([],told(item))
+        server(changed=life(200,210)); self.assertIn("the server's values (205)",told(item)[0])
+        self.assertEqual([],told(item.replace('+17','+205')))
+        server(removed={'modifiers':['IncreasedLife1']}); self.assertIn("the server doesn't have",told(item)[0])
+        self.character('Gone'); preview=self.send(name='Gone',item=item)
+        self.assertTrue(self.send('item-send',name='Gone',item=item,previewKey=preview['previewKey'])['ok'])
+        self.assertEqual([],self.saved('Gone')['Inventories']['0'][-1]['Item']['Mods'])
+
+    def test_what_an_affix_shows_is_compared_in_its_own_line_and_units(self):
+        def mod(id,hash16,type,stat,low,high): return dict(Id=id,HASH16=hash16,Name='',Domain=1,GenerationType=type,Level=1,Families=[],SpawnWeight_TagsKeys=[],SpawnWeight_Values=[],
+            GenerationWeight_TagsKeys=[],GenerationWeight_Values=[],IsEssenceOnlyModifier=False,**{f'StatsKey{i}':stat if i==1 else None for i in range(1,9)},
+            **{f'Stat{i}{end}':value if i==1 else 0 for i in range(1,9) for end,value in (('Min',low),('Max',high))})
+        self.table('Stats',[{'Id':id,'IsLocal':False} for id in ('base_maximum_life','base_maximum_mana','base_life_regeneration_rate_per_minute')])
+        self.table('Mods',[mod('IncreasedLife1',77,1,0,10,24),mod('IncreasedMana1',78,1,1,15,19),mod('LifeRegeneration1',79,2,2,60,120),mod('IncreasedLife2',80,1,0,25,39)])
+        folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
+        def told(id,type,stat,low,high,affixes,lines):
+            (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{'modifiers':{id:{'hash':90,'name':'','domain':1,'type':type,'level':1,'group':'','stats':[[stat,low,high]]}}}}))
+            reply=self.send(item='Rarity: MAGIC\nIron Ring\nCrafted: true\n'+affixes+'\nImplicits: 0\n'+lines); self.assertTrue(reply['ok'],reply)
+            return any("the server's values" in w for w in reply['warnings'])
+        life=('IncreasedLife1',1,'base_maximum_life',200,210,'Prefix: {range:0.5}IncreasedLife1')
+        self.assertFalse(told(*life,'{prefix}{range:0.5}+(200-210) to maximum Life')); self.assertTrue(told(*life,'{prefix}{range:0.5}+(10-24) to maximum Life'))
+        # Life each second for what the server saves for each minute.
+        regeneration=('LifeRegeneration1',2,'base_life_regeneration_rate_per_minute',1200,1200,'Suffix: {range:0.5}LifeRegeneration1')
+        self.assertFalse(told(*regeneration,'{suffix}Regenerate 20 Life per second')); self.assertTrue(told(*regeneration,'{suffix}Regenerate 1.5 Life per second'))
+        # Another affix with the server's number, and two affixes in one line.
+        self.assertTrue(told('IncreasedLife1',1,'base_maximum_life',17,17,'Prefix: {range:0.5}IncreasedLife1\nPrefix: {range:0.5}IncreasedMana1','{prefix}+12 to maximum Life\n{prefix}+17 to maximum Mana'))
+        self.assertFalse(told('IncreasedLife1',1,'base_maximum_life',200,210,'Prefix: {range:0.5}IncreasedLife1\nPrefix: {range:0.5}IncreasedLife2','{prefix}+237 to maximum Life'))
+        # Two stats of one wording, each in a line of its own.
+        self.assertFalse(told('IncreasedLife1',1,'base_maximum_life',17,17,'Prefix: {range:0.5}IncreasedLife1','{prefix}+30 to maximum Life\n{prefix}+17 to maximum Life'))
+        # 3343 for each minute is 55.7 for each second, but both the range and the roll are rounded.
+        self.assertFalse(told('LifeRegeneration1',2,'base_life_regeneration_rate_per_minute',3343,3343,'Suffix: {range:0.5}LifeRegeneration1','{suffix}Regenerate 55.8 Life per second'))
+        self.assertTrue(told('LifeRegeneration1',2,'base_life_regeneration_rate_per_minute',126,126,'Suffix: {range:0.5}LifeRegeneration1','{suffix}Regenerate 2 Life per second'))
+
+    def test_an_affix_of_two_lines_is_found_when_the_second_is_there_twice(self):
+        id='LocalIncreasedPhysicalDamagePercentAndAccuracyRating1'
+        self.table('Stats',[{'Id':id,'IsLocal':False} for id in ('local_physical_damage_+%','local_accuracy_rating')])
+        row=dict(Id=id,HASH16=77,Name='',Domain=1,GenerationType=1,Level=1,Families=[],SpawnWeight_TagsKeys=[],SpawnWeight_Values=[],GenerationWeight_TagsKeys=[],GenerationWeight_Values=[],IsEssenceOnlyModifier=False)
+        for i in range(1,9): row|={f'StatsKey{i}':i-1 if i<3 else None,f'Stat{i}Min':{1:15,2:16}.get(i,0),f'Stat{i}Max':{1:19,2:20}.get(i,0)}
+        self.table('Mods',[row])
+        folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
+        (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{'modifiers':{id:{'hash':77,'name':'','domain':1,'type':1,'level':1,'group':'','stats':[['local_physical_damage_+%',17,17],['local_accuracy_rating',90,90]]}}}}))
+        for accuracy,warns in ((90,False),(80,True)):
+            reply=self.send(item='Rarity: MAGIC\nIron Ring\nCrafted: true\nPrefix: {range:0.5}'+id+'\nImplicits: 0\n{prefix}17% increased Physical Damage\n{suffix}+30 to Accuracy Rating\n{prefix}'+f'+{accuracy} to Accuracy Rating')
+            self.assertTrue(reply['ok'],reply); self.assertEqual(warns,any("the server's values" in w for w in reply['warnings']),reply['warnings'])
+        # Many lines of both wordings: each pair is looked at once, not each order in which lines can be left out.
+        many='\n'.join(f'{{prefix}}{20+i}% increased Physical Damage\n{{prefix}}+{100+i} to Accuracy Rating' for i in range(20))
+        for last,warns in (('',True),('\n{prefix}17% increased Physical Damage\n{prefix}+90 to Accuracy Rating',False)):
+            reply=self.send(item='Rarity: MAGIC\nIron Ring\nCrafted: true\nPrefix: {range:0.5}'+id+'\nImplicits: 0\n'+many+last)
+            self.assertTrue(reply['ok'],reply); self.assertEqual(warns,any("the server's values" in w for w in reply['warnings']),reply['warnings'])
+
+    def test_a_number_no_item_can_save_is_skipped(self):
+        reply=self.send(item='Rarity: MAGIC\nIron Ring\nImplicits: 0\n+99999999999 to maximum Life'); self.assertTrue(reply['ok'],reply)
+        self.assertTrue(any('99999999999' in w for w in reply['warnings']),reply['warnings'])
+
+    def test_a_crafted_affix_that_became_another_kind_is_kept_and_told(self):
+        def stats(low,high): return {**{f'StatsKey{i}':0 if i==1 else None for i in range(1,9)},**{f'Stat{i}{end}':value if i==1 else 0 for i in range(1,9) for end,value in (('Min',low),('Max',high))}}
+        self.table('Stats',[{'Id':'base_maximum_life','IsLocal':False}])
+        self.table('Mods',[dict(Id='IncreasedLife1',HASH16=77,Name='Hale',Domain=1,GenerationType=1,Level=1,Families=[],SpawnWeight_TagsKeys=[],SpawnWeight_Values=[],
+            GenerationWeight_TagsKeys=[],GenerationWeight_Values=[],IsEssenceOnlyModifier=False,**stats(10,24))])
+        item='Rarity: MAGIC\nIron Ring\nCrafted: true\nPrefix: {range:0.5}IncreasedLife1\nImplicits: 0\n{prefix}+17 to maximum Life'
+        folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
+        for domain,type in ((1,2),(3,1)):
+            (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{'modifiers':{'IncreasedLife1':{'hash':77,'name':'Hale','domain':domain,'type':type,'level':1,'group':'','stats':[['base_maximum_life',10,24]]}}}}))
+            name=f'Kind{domain}'; self.character(name); preview=self.send(name=name,item=item); self.assertTrue(preview['ok'],preview)
+            self.assertTrue(any("kept 'IncreasedLife1'" in w for w in preview['warnings']),preview['warnings'])
+            self.assertTrue(self.send('item-send',name=name,item=item,previewKey=preview['previewKey'])['ok'])
+            self.assertEqual([17],self.saved(name)['Inventories']['0'][-1]['Item']['Mods'][0]['Values'])
+        self.assertIn('is not a suffix',self.send(item=item.replace('Prefix:','Suffix:'))['error'])
+
+    def test_a_choice_of_modifiers_is_taken_as_selected(self):
+        def stats(low,high): return {**{f'StatsKey{i}':0 if i==1 else None for i in range(1,9)},**{f'Stat{i}{end}':value if i==1 else 0 for i in range(1,9) for end,value in (('Min',low),('Max',high))}}
+        self.table('Stats',[{'Id':'base_maximum_life','IsLocal':False}])
+        self.table('Mods',[dict(Id='IncreasedLife1',HASH16=77,Name='Hale',Domain=1,GenerationType=1,Level=1,Families=[],SpawnWeight_TagsKeys=[0],SpawnWeight_Values=[1000],
+            GenerationWeight_TagsKeys=[],GenerationWeight_Values=[],IsEssenceOnlyModifier=False,**stats(10,24))])
+        self.table('Tags',[{'Id':'default'}])
+        def choose(variant): return ('Rarity: MAGIC\nIron Ring\nItem Level: 90\nVariant: A\nVariant: B\n'
+            f'Selected Variant Group: 1={variant}\n{{group:1}}{{variant:1}}Iron Ring\n{{group:1}}{{variant:2}}Iron Ring\nImplicits: 0\n'
+            '{group:1}{variant:1}+12 to maximum Life\n{variant:2}{group:1}+17 to maximum Life\n{group:2}{variant:1,2}+15 to maximum Life\n{variant:1,2}+16 to maximum Life')
+        for variant,value in ((1,12),(2,17)):
+            preview=self.send(item=choose(variant)); self.assertTrue(preview['ok'],preview)
+            skipped=[w for w in preview['warnings'] if 'Skipped' in w]; self.assertFalse([w for w in skipped if 'Iron Ring\'' in w],skipped)
+            self.character(f'Choice{variant}'); preview=self.send(name=f'Choice{variant}',item=choose(variant))
+            sent=self.send('item-send',name=f'Choice{variant}',item=choose(variant),previewKey=preview['previewKey']); self.assertTrue(sent['ok'],sent)
+            placed=json.dumps(self.saved(f'Choice{variant}')['Inventories'])
+            for other in (12,17,15,16): (self.assertIn if other==value else self.assertNotIn)(f'[{other}]',placed)
+
     def test_preview_is_read_only_and_finds_a_free_cell(self):
         before=self.state(); digest=hashlib.sha256(self.database.read_bytes()).hexdigest()
         reply=self.send()
@@ -334,6 +462,116 @@ class ItemSendTests(ExportBase):
         self.table('UniqueStashLayout',[{'WordsKey':0,'ItemVisualIdentityKey':0}])
         reply=self.send(item='Rarity: UNIQUE\nFixture\nIron Ring')
         self.assertTrue(reply['ok'],reply); self.assertEqual(['/item Fixture'],reply['commands'])
+
+    def test_a_unique_a_mod_changed_has_the_servers_modifiers(self):
+        def mod(id,hash16): return dict(Id=id,HASH16=hash16,Name='',Domain=1,GenerationType=3,Level=1,Families=[],SpawnWeight_TagsKeys=[],SpawnWeight_Values=[],
+            GenerationWeight_TagsKeys=[],GenerationWeight_Values=[],IsEssenceOnlyModifier=False,**{f'StatsKey{i}':hash16-100 if i==1 else None for i in range(1,9)},
+            **{f'Stat{i}{end}':10 if i==1 else 0 for i in range(1,9) for end in ('Min','Max')})
+        self.table('Stats',[{'Id':'no_sockets','IsLocal':False},{'Id':'base_maximum_life','IsLocal':False},{'Id':'speed','IsLocal':False}])
+        self.table('Mods',[mod('NoSockets',100),mod('Life',101),mod('Speed',102)])
+        self.table('Words',[{'Text':'Fixture','HASH32':5,'Wordlist':6}]); self.table('UniqueStashLayout',[{'WordsKey':0,'ItemVisualIdentityKey':0}])
+        with connect(self.data/'world.db') as world:
+            world.execute('CREATE TABLE catalog_entries(kind TEXT,key TEXT,payload TEXT,enabled INTEGER)')
+            world.execute("INSERT INTO catalog_entries VALUES('unique_item','Fixture|Metadata/Items/IronRing',?,1)",(json.dumps({'Name':'Fixture','BaseTypeId':'Metadata/Items/IronRing','Mods':['NoSockets','Life']}),))
+        def sent(name):
+            self.character(name); preview=self.send(name=name,item='Rarity: UNIQUE\nFixture\nIron Ring'); self.assertTrue(preview['ok'],preview)
+            self.assertTrue(self.send('item-send',name=name,item='Rarity: UNIQUE\nFixture\nIron Ring',previewKey=preview['previewKey'])['ok'])
+            return [(m['Id'],m['Values']) for m in self.saved(name)['Inventories']['0'][-1]['Item']['Mods']],preview['warnings']
+        self.assertEqual([('NoSockets',[10]),('Life',[10])],sent('Before')[0])
+        folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
+        (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{'uniques':{'Fixture':{'name':'Fixture','base':'Iron Ring','class':'Ring','implicits':[],
+            'mods':[{'id':'Life','stats':[['base_maximum_life',900,1000]]},{'id':'OnlyTheServers','stats':[]}],
+            'groups':[{'count':1,'options':[{'id':'Speed','stats':[['speed',5,7]]}]},{'count':1,'options':[{'id':'NoSockets','stats':[]},{'id':'Life','stats':[]}]}]}}}}))
+        mods,warnings=sent('After')
+        # Its Foulborn copy is the same unique.
+        self.character('Foul'); foul=self.send(name='Foul',item='Rarity: UNIQUE\nFoulborn Fixture\nIron Ring'); self.assertTrue(any("doesn't have 1 of them" in w for w in foul['warnings']),foul)
+        self.character('Checked'); self.assertTrue(self.send(name='Checked',item='Rarity: UNIQUE\nFixture\nIron Ring')['incompleteUnique'])
+        self.assertEqual([('Life',[1000]),('Speed',[7])],mods); self.assertTrue(any("doesn't have 1 of them" in w for w in warnings),warnings)
+
+    def test_a_roll_keeps_the_decimals_of_its_range(self):
+        # evryBuild shows half of 0.3% to 0.5% as 0.4%, and half of 0.4% to 0.5% as 0.45%.
+        leech,chaos='LifeLeechPermyriadUnique__7','ChaosDamageLifeLeechPermyriadUnique__3'
+        self.assertEqual([(leech,[40]),(chaos,[45])],self.ordinary_unique([False,False],[(leech,3,(0,30,50)),(chaos,3,(1,40,50))],[leech,chaos],
+            'Implicits: 0\n{range:0.5}(0.3-0.5)% of Physical Attack Damage Leeched as Life\n{range:0.5}(0.4-0.5)% of Chaos Damage Leeched as Life',
+            ['life_leech_from_physical_attack_damage_permyriad','base_life_leech_from_chaos_damage_permyriad']))
+
+    def ordinary_unique(self, stats, mods, own, text, names=None):
+        def mod(id,hash16,type,*stats): return dict(Id=id,HASH16=hash16,Name='',Domain=1,GenerationType=type,Level=1,Families=[],SpawnWeight_TagsKeys=[],SpawnWeight_Values=[],
+            GenerationWeight_TagsKeys=[],GenerationWeight_Values=[],IsEssenceOnlyModifier=False,**{f'StatsKey{i+1}':stats[i][0] if i<len(stats) else None for i in range(8)},
+            **{f'Stat{i+1}{end}':stats[i][1+(end=='Max')] if i<len(stats) else 0 for i in range(8) for end in ('Min','Max')})
+        self.table('Stats',[{'Id':names[i] if names else f'stat{i}','IsLocal':local} for i,local in enumerate(stats)]); self.table('Mods',[mod(id,100+i,*rest) for i,(id,*rest) in enumerate(mods)])
+        self.table('Words',[{'Text':'Fixture','HASH32':5,'Wordlist':6}]); self.table('UniqueStashLayout',[{'WordsKey':0,'ItemVisualIdentityKey':0}])
+        with connect(self.data/'world.db') as world:
+            world.execute('CREATE TABLE catalog_entries(kind TEXT,key TEXT,payload TEXT,enabled INTEGER)')
+            world.execute("INSERT INTO catalog_entries VALUES('unique_item','Fixture|Metadata/Items/IronRing',?,1)",(json.dumps({'Name':'Fixture','BaseTypeId':'Metadata/Items/IronRing','Mods':own}),))
+        self.character('Ordinary'); item='Rarity: UNIQUE\nFixture\nIron Ring\n'+text
+        preview=self.send(name='Ordinary',item=item); self.assertTrue(preview['ok'],preview); self.assertEqual([],preview['warnings'])
+        self.assertTrue(self.send('item-send',name='Ordinary',item=item,previewKey=preview['previewKey'])['ok'])
+        return [(m['Id'],m['Values']) for m in self.saved('Ordinary')['Inventories']['0'][-1]['Item']['Mods']]
+
+    def test_the_lines_of_any_unique_are_its_own_modifiers_and_not_a_hybrid_of_them(self):
+        # On a ring, a hybrid of stats that aren't local fits better by itself.
+        armour,block='LocalIncreasedPhysicalDamageReductionRatingPercentUnique__25','AdditionalBlockChanceUnique__9'
+        self.assertEqual([(armour,[178]),(block,[23])],self.ordinary_unique([True,True,False,False],[(armour,3,(0,150,250)),(block,3,(1,20,25)),
+            ('LocalIncreasedPhysicalDamageReductionRatingPercentAndAdditionalBlockChance2',1,(2,31,36),(3,3,3))],[armour,block],
+            'Implicits: 0\n178% increased Armour\n+23% Chance to Block'))
+
+    def test_an_implicit_and_an_explicit_with_the_same_text_keep_their_values(self):
+        implicit,explicit='ItemFoundRarityIncreaseImplicitRing1','ItemFoundRarityIncreaseUniqueRing3'
+        self.table('BaseItemTypes',[{**row,'Implicit_ModsKeys':[0]} for row in json.loads((self.data/'tables/BaseItemTypes.json').read_text())])
+        self.assertEqual([(implicit,[12]),(explicit,[65])],self.ordinary_unique([False],[(implicit,3,(0,6,15)),(explicit,3,(0,50,70))],[explicit],
+            'Implicits: 1\n12% increased Rarity of Items found\n65% increased Rarity of Items found'))
+
+    def test_a_chosen_modifier_is_taken_by_its_id_or_named_as_left_out(self):
+        self.test_a_unique_a_mod_changed_has_the_servers_modifiers()
+        item='Rarity: UNIQUE\nFixture\nIron Ring\nVariant: A\nVariant: B\nSelected Variant Group: 1=2\nImplicits: 0\n{variant:1}{group:1}Other\n{variant:2}{group:1}%s'
+        self.character('Chosen')
+        preview=self.send(name='Chosen',item=item%'Has an effect of its own (NoSockets)'); self.assertFalse(any('chosen' in w for w in preview['warnings']),preview)
+        self.assertTrue(self.send('item-send',name='Chosen',item=item%'Has an effect of its own (NoSockets)',previewKey=preview['previewKey'])['ok'])
+        self.assertEqual(['Life','Speed','NoSockets'],[m['Id'] for m in self.saved('Chosen')['Inventories']['0'][-1]['Item']['Mods']])
+        # As an import has it: without the marks.
+        plain=self.send(name='Chosen',item='Rarity: UNIQUE\nFixture\nIron Ring\nImplicits: 0\nNobody knows this')
+        self.assertTrue(plain['incompleteUnique'] and any('Nobody knows this' in w for w in plain['warnings']),plain)
+        preview=self.send(name='Chosen',item=item%'Nobody knows this'); self.assertTrue(preview['incompleteUnique'],preview)
+        self.assertTrue(any('Skipped chosen modifier' in w and 'Nobody knows this' in w for w in preview['warnings']),preview['warnings'])
+
+    def test_the_top_of_a_roll_that_is_not_in_the_text_is_told(self):
+        folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
+        self.table('Stats',[]); self.table('Mods',[])
+        def own(format,*roll): (folder/'modded.json').write_text(json.dumps({'format':format,'changed':{'modifiers':{'OwnFx':{'hash':777,'name':'','domain':1,'type':1,
+            'level':1,'group':'OwnFx','stats':[['display_own_effect',*roll]],'weights':[]}}}}))
+        def warned(text): return any(text in w for w in self.send(item='Rarity: MAGIC\nIron Ring\nImplicits: 0\nHas an effect of its own (OwnFx)')['warnings'])
+        own(1,1,10); self.assertTrue(warned('top of its roll')); own(1,3,3); self.assertFalse(warned('top of its roll'))
+        self.assertFalse(warned('could not be read'))
+        for damaged in ('{"format":','{"format":1,"changed":[]}','{"format":"x"}','{"format":0}','[]'):
+            (folder/'modded.json').write_text(damaged); self.assertTrue(warned('could not be read'),damaged)
+        (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{'ascendancies':{},'modifiers':{'Broken':{'hash':1}}}})); self.assertTrue(warned('change of Broken'))
+        own(1,3,3); (folder/'modifiers.json').write_text('{'); self.assertTrue(warned('modifiers.json')); (folder/'modifiers.json').unlink()
+        self.assertFalse(warned('older than')); self.character('Newer'); own(2,1,10)
+        self.assertTrue(any('older than' in w for w in self.send(name='Newer')['warnings']))
+        reply=run_exporter(dict(operation='import',database=str(self.database),dataFolder=str(self.data),account='alice',league='Standard',name='Newer'),self.gateway_env)[0]
+        self.assertTrue(any('older than' in w for w in reply['warnings']),reply)
+
+    def test_a_base_a_mod_renamed(self):
+        folder=self.data/'mods/evrybuildsync'; folder.mkdir(parents=True)
+        (folder/'modded.json').write_text(json.dumps({'format':1,'changed':{'bases':{'Metadata/Items/IronRing':{'name':'Forged Ring','tags':[],'implicits':[]}}}}))
+        for name in ('Iron Ring','Forged Ring'):
+            self.assertTrue(self.send(item=f'Rarity: NORMAL\n{name}')['ok'],name)
+            self.assertTrue(self.send(item=f'Rarity: MAGIC\nHale {name} of Tests')['ok'],name)
+        # The line of a variant's base, by either name and in any case, is no modifier.
+        variant='Rarity: MAGIC\nIron Ring\nVariant: A\nSelected Variant: 1\n{variant:1}%s\nImplicits: 0'
+        for name in ('iron ring','FORGED RING'): self.assertFalse(any(name in w for w in self.send(item=variant%name)['warnings']),name)
+        self.character('Renamed',save={'Inventories':{'7':[{'Id':1,'X':0,'Y':0,'Item':{'Type':RING_HASH,'Rarity':0,'ItemLevel':80,'Mods':[]}}]}})
+        reply=run_exporter(dict(operation='import',database=str(self.database),dataFolder=str(self.data),account='alice',league='Standard',name='Renamed'),self.gateway_env)[0]
+        self.assertEqual(['Forged Ring'],[i['baseType'] for i in reply['character']['equipment']],reply)
+
+    def test_import_takes_the_name_saved_with_a_unique(self):
+        self.table('Words',[{'Text':'Fixture','HASH32':5,'Wordlist':6}])
+        def named(**item): return {'Id':1,'X':0,'Y':0,'Item':{'Type':RING_HASH,'Rarity':3,'ItemLevel':80,'Mods':[],**item}}
+        for name,item,expected in (('Own',dict(Name=[99],CustomName='Own Thing'),'Own Thing'),('Marks',dict(Name=[99],CustomName='Own\nThing\x07'),'OwnThing'),('Game',dict(Name=[5],CustomName='Own Thing'),'Fixture')):
+            self.character(name,save={'Inventories':{'7':[named(**item)]}})
+            reply=run_exporter(dict(operation='import',database=str(self.database),dataFolder=str(self.data),account='alice',league='Standard',name=name),self.gateway_env)[0]
+            self.assertTrue(reply['ok'],reply); self.assertEqual([expected],[i['name'] for i in reply['character']['equipment']],reply)
 
     def test_unsupported_base_is_refused_without_writing(self):
         before=self.state()

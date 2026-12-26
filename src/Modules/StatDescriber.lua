@@ -29,16 +29,21 @@ local function getScope(scopeName)
 end
 
 local function matchLimit(lang, val, quality) 
+	local value = { }
+	for i, v in ipairs(val) do
+		-- A roll that starts at 0 is described as its other values are, not as the stat that isn't there
+		value[i] = v.min == 0 and v.max or v.min
+	end
 	for _, desc in ipairs(lang) do
 		if quality or not desc.gem_quality then -- Skip gem_quality lines for regular mods
 			local match = true
 			for i, limit in ipairs(desc.limit) do
 				if limit[1] == "!" then
-					if val[i].min == limit[2] then
+					if value[i] == limit[2] then
 						match = false
 						break
 					end
-				elseif (limit[2] ~= "#" and val[i].min > limit[2]) or (limit[1] ~= "#" and val[i].min < limit[1]) then
+				elseif (limit[2] ~= "#" and value[i] > limit[2]) or (limit[1] ~= "#" and value[i] < limit[1]) then
 					match = false
 					break
 				end
@@ -192,6 +197,19 @@ local function applySpecial(val, spec)
 	elseif spec.k == "plus_two_hundred" then
 		val[spec.v].min = val[spec.v].min + 200
 		val[spec.v].max = val[spec.v].max + 200
+	elseif spec.k == "passive_hash" then
+		-- Saved as a signed 16-bit number
+		if val[spec.v].min < 0 then val[spec.v].min = val[spec.v].min + 65536 end
+		if val[spec.v].max < 0 then val[spec.v].max = val[spec.v].max + 65536 end
+	elseif spec.k == "old_leech_percent" then
+		-- What leech from before it was made a fifth now gives: 300 of the permyriad ones is 0.6%, as on Dyadian Dawn
+		val[spec.v].min = val[spec.v].min / 5
+		val[spec.v].max = val[spec.v].max / 5
+		val[spec.v].fmt = "g"
+	elseif spec.k == "old_leech_permyriad" then
+		val[spec.v].min = val[spec.v].min / 500
+		val[spec.v].max = val[spec.v].max / 500
+		val[spec.v].fmt = "g"
 	elseif spec.k == "reminderstring" or spec.k == "canonical_line" or spec.k == "canonical_stat" or spec.k == "_stat" then
 	elseif spec.k == "display_indexable_non_active_support" then
 		local gem = indexableNonActiveSupports[val[spec.v].min]
@@ -268,10 +286,12 @@ return function(stats, scopeName, quality)
 				else
 					return s_format("(%"..v.fmt.."-%"..v.fmt..")", v.min, v.max)
 				end
-			end):gsub("{:%+?d}", function() 
+			end):gsub("{:(%+?)d}", function(fmt)
 				local v = val[1]
 				if v.min == v.max then
-					return s_format("%"..v.fmt, v.min)
+					return s_format("%"..fmt..v.fmt, v.min)
+				elseif fmt == "+" and v.max >= 0 then
+					return s_format("+(%"..v.fmt.."-%"..v.fmt..")", v.min, v.max)
 				else
 					return s_format("(%"..v.fmt.."-%"..v.fmt..")", v.min, v.max)
 				end
@@ -281,9 +301,9 @@ return function(stats, scopeName, quality)
 					return s_format("%"..fmt..v.fmt, v.min)
 				elseif fmt == "+" then
 					if v.max < 0 then
-						return s_format("-(%d-%d)", -v.min, -v.max)
+						return s_format("-(%"..v.fmt.."-%"..v.fmt..")", -v.min, -v.max)
 					else
-						return s_format("+(%d-%d)", v.min, v.max)
+						return s_format("+(%"..v.fmt.."-%"..v.fmt..")", v.min, v.max)
 					end
 				else
 					return s_format("(%"..fmt..v.fmt.."-%"..fmt..v.fmt..")", v.min, v.max)

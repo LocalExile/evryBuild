@@ -12,6 +12,9 @@ The exporter runs once locally, then exits; it is included in the portable packa
 **Send to LocalExile** in the **Items** tab puts one item into an existing character's inventory,
 or copies the chat commands that make it while you play. See [sending an item](docs/LocalExile.md#send-an-item-to-a-character).
 
+With the server mod **evryBuild Sync**, evryBuild uses what your mods changed, from passives to uniques, in a version
+[3.29 Modded](docs/LocalExile.md#modded-servers-version-329-modded).
+
 Valid equipment, gems and passives are retained even when their gameplay mechanics are not implemented.
 Preview distinguishes native encoding omissions from implemented, partial, unimplemented and unknown effects.
 Offline compatibility rules belong to this repository; unknown effects are never assumed to work.
@@ -92,6 +95,7 @@ download link, and you replace the AppImage file with the new one.
 dotnet test tests/LocalExile.Export.Tests
 python tests/evrybuild/test_localexile.py -v
 python tests/evrybuild/test_exporter.py -v
+python tests/evrybuild/test_modded.py -v
 python tests/evrybuild/test_parity.py -v
 python -m unittest discover -s scripts -p test_package_evrybuild.py -v
 ```

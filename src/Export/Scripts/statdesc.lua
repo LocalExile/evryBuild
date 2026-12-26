@@ -138,6 +138,7 @@ local statFileList = {
 	"buff_skill_stat_descriptions",
 	"tincture_stat_descriptions",
 	"graft_stat_descriptions",
+	"passive_skill_stat_descriptions",
 }
 for _, name in ipairs(statFileList) do
 	processStatFile(name)

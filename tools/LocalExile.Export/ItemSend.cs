@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using GameServer.Core.Imports;
 using GameServer.Core.Protocol.Instance;
 using Microsoft.Data.Sqlite;
@@ -40,14 +41,16 @@ static class ItemSend
             throw new ArgumentException("Choose one item in PoB's Items tab first.");
         var account = accounts.SingleOrDefault(a => a.Name.Equals(request.Account, StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException("The selected account does not exist in this database.");
-        var catalog = new ItemCatalog(data); var warnings = new List<string>();
-        var (type, parsed) = Parse(request.Item, catalog, data, warnings);
-        var item = Definition(connection, Title(request.Item), type, parsed, database, data) is { } unique
+        var catalog = new ItemCatalog(data, ModdedMods.Load(data)); var warnings = new List<string>(catalog.Modded!.Unread);
+        UniqueDefinition? Known(string title, ItemCatalog.BaseType on, Item of) => Definition(connection, title, on, of, database, data, modded: catalog.Modded);
+        var (type, parsed) = Parse(request.Item, catalog, data, warnings, Known);
+        var item = Known(Title(request.Item), type, parsed) is { } unique
             ? Completed(parsed, type, unique, catalog.Mods, warnings) : parsed;
         string label = Label(request.Item, type, item);
         var notes = new List<string>();
         var commands = Commands(request.Item, type, item, catalog.Mods, notes);
-        bool incompleteUnique = item.Rarity == ItemRarity.Unique && warnings.Any(w => w.StartsWith("Skipped modifier", StringComparison.Ordinal));
+        bool incompleteUnique = item.Rarity == ItemRarity.Unique && warnings.Any(w => w.StartsWith("Skipped modifier", StringComparison.Ordinal)
+            || w.StartsWith("Skipped " + PathOfBuildingItems.ChosenModifier, StringComparison.Ordinal));
         object Preview(string? character, CharacterSaves.SavedPlacement? placement, string? key, string? blocked) => new
         {
             ok = true, preview = true, previewKey = key, character, item = label, x = placement?.X, y = placement?.Y, blocked, incompleteUnique,
@@ -82,21 +85,27 @@ static class ItemSend
             next = "Log in to the character and press I. The item is in its main inventory." };
     }
 
-    static (ItemCatalog.BaseType Type, Item Item) Parse(string text, ItemCatalog catalog, string data, List<string> warnings)
+    static (ItemCatalog.BaseType Type, Item Item) Parse(string text, ItemCatalog catalog, string data, List<string> warnings,
+        Func<string, ItemCatalog.BaseType, Item, UniqueDefinition?> unique)
     {
         if (catalog.Error is { } unavailable) throw new ArgumentException(unavailable);
-        try { return PathOfBuildingItems.ParseItem(new PathOfBuildingItem(1, text, null), catalog, data, warnings); }
+        try { return PathOfBuildingItems.ParseItem(new PathOfBuildingItem(1, text, null), catalog, data, warnings, unique: unique); }
         catch (PathOfBuildingUnsupportedException e) { throw new ArgumentException($"This item cannot be sent: {e.Message}."); }
     }
 
-    internal sealed record UniqueDefinition(string Name, string BaseTypeId, string[] Mods, byte ItemLevel = 86, bool Corrupted = false, string[]? Implicits = null);
+    internal sealed record UniqueDefinition(string Name, string BaseTypeId, string[] Mods, byte ItemLevel = 86, bool Corrupted = false, string[]? Implicits = null)
+    {
+        /// <summary>The highest value of a modifier's stat on this unique, where the server says it.</summary>
+        [JsonIgnore] public IReadOnlyDictionary<(string Mod, string Stat), int>? Tops { get; init; }
+    }
 
     // The server's catalogue row: PoB's text cannot name most unique modifiers, this row does. Older databases have no such table.
     internal static UniqueDefinition? Definition(SqliteConnection connection, string title, ItemCatalog.BaseType type, Item item,
-        string? database = null, string? data = null, SaveDatabase.UniqueCatalog? uniques = null)
+        string? database = null, string? data = null, SaveDatabase.UniqueCatalog? uniques = null, ModdedMods? modded = null)
     {
         if (item.Rarity != ItemRarity.Unique || item.FracturedCount > 0) return null;
-        return uniques is not null ? uniques.Find(title, type.Id) : SaveDatabase.FindUniqueDefinition(connection, database, data, title, type.Id);
+        var stored = uniques is not null ? uniques.Find(title, type.Id) : SaveDatabase.FindUniqueDefinition(connection, database, data, title, type.Id);
+        return modded is null ? stored : modded.Apply(stored, title, type);
     }
 
     /// <summary>The unique with its catalogue modifiers: PoB's roll where its text matched the same stats, else the top of
@@ -105,22 +114,39 @@ static class ItemSend
     {
         HashSet<string> Stats(ModCatalog.Mod mod) => [.. mod.Stats.Select(s => s.Id)];
         var parsed = item.Mods.ToList(); int filled = 0;
-        ItemMod Resolve(ModCatalog.Mod mod, ModSection section)
+        (ModCatalog.Mod Mod, ModSection Section)[] wanted = [
+            .. (unique.Implicits is not null ? unique.Implicits.Select(mods.ById).OfType<ModCatalog.Mod>() : type.Implicits ?? []).Select(m => (m, ModSection.Implicit)),
+            .. unique.Mods.Select(mods.ById).OfType<ModCatalog.Mod>().Select(m => (m, ModSection.Explicit))];
+        // The best fits of all come first, so that an implicit doesn't take the roll of an explicit modifier with the same stats.
+        // The text says which of the two a line is; which modifier it is was only worked out from its stats.
+        var matches = new ItemMod?[wanted.Length];
+        for (int fit = 0; fit < 4; fit++)
+            for (int i = 0; i < wanted.Length; i++)
+            {
+                var (mod, section) = wanted[i];
+                if (matches[i] is not null) continue;
+                matches[i] = parsed.FirstOrDefault(m => (m.Section == section ? 0 : 2) + (m.Hash == mod.Hash ? 0 : 1) == fit
+                    && mods.ByHash(m.Hash) is { } native && Stats(native).SetEquals(Stats(mod)));
+                if (matches[i] is { } taken) parsed.Remove(taken);
+            }
+        ItemMod Resolve(int i)
         {
-            var match = parsed.FirstOrDefault(m => mods.ByHash(m.Hash) is { } native && Stats(native).SetEquals(Stats(mod)));
-            if (match is null) { filled++; return new(section, mod.Hash, [.. mod.Stats.Select(s => s.Max)]); }
-            parsed.Remove(match);
-            var values = mods.ByHash(match.Hash)!.Stats.Select((s, i) => (s.Id, Value: match.Values[i])).ToDictionary(s => s.Id, s => s.Value);
+            var (mod, section) = wanted[i];
+            var match = matches[i];
+            if (match is null) { filled++; return new(section, mod.Hash, [.. mod.Stats.Select(s => unique.Tops?.TryGetValue((mod.Id, s.Id), out int top) == true ? top : s.Max)]); }
+            // Also those that have a stat twice.
+            if (mods.ByHash(match.Hash)!.Stats.Select(s => s.Id).SequenceEqual(mod.Stats.Select(s => s.Id))) return new(section, mod.Hash, match.Values);
+            var values = mods.ByHash(match.Hash)!.Stats.Select((s, i) => (s.Id, Value: match.Values[i])).DistinctBy(s => s.Id).ToDictionary(s => s.Id, s => s.Value);
             return new(section, mod.Hash, [.. mod.Stats.Select(s => values[s.Id])]);
         }
-        var implicits = (unique.Implicits is not null ? unique.Implicits.Select(mods.ById).OfType<ModCatalog.Mod>() : type.Implicits ?? [])
-            .Select(m => Resolve(m, ModSection.Implicit)).ToList();
-        var explicits = unique.Mods.Select(mods.ById).OfType<ModCatalog.Mod>().Select(m => Resolve(m, ModSection.Explicit)).ToList();
+        var resolved = wanted.Select((_, i) => Resolve(i)).ToList();
         warnings.RemoveAll(w => w.StartsWith("Skipped modifier", StringComparison.Ordinal));
+        int unknown = unique.Mods.Concat(unique.Implicits ?? []).Count(id => mods.ById(id) is null);
+        if (unknown > 0) warnings.Add($"Skipped modifiers of {unique.Name}: this client's data doesn't have {unknown} of them.");
         if (filled > 0) warnings.Add($"{filled} modifier(s) use the top of their roll from the server's unique catalogue; PoB's text could not identify them.");
         return item with
         {
-            Mods = [.. implicits, .. explicits, .. parsed], Corrupted = item.Corrupted || unique.Corrupted,
+            Mods = [.. resolved, .. parsed], Corrupted = item.Corrupted || unique.Corrupted,
             ItemLevel = item.ItemLevel > 1 ? item.ItemLevel : unique.ItemLevel,
         };
     }

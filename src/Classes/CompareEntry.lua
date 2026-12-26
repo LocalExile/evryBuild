@@ -519,15 +519,11 @@ do
 		end
 		if self.calcsTab.mainEnv.modDB:Flag(nil, "OmniscienceRequirements") then
 			local omniSatisfy = self.calcsTab.mainEnv.modDB:Sum("INC", nil, "OmniAttributeRequirements")
-			local highestAttribute = 0
-			for i, stat in ipairs({str, dex, int}) do
-				if((stat or 0) > highestAttribute) then
-					highestAttribute = stat
-				end
-			end
-			local omni = math.floor(highestAttribute * (100/omniSatisfy))
-			if omni and (omni > 0 or omni > self.calcsTab.mainOutput.Omni) then
-				t_insert(req, s_format("%s%d ^x7F7F7FOmni", main:StatColor(omni, 0, self.calcsTab.mainOutput.Omni), omni))
+			local highestAttribute = m_max(0, str or 0, dex or 0, int or 0)
+			local omni = omniSatisfy > 0 and math.floor(highestAttribute * (100/omniSatisfy)) or 0
+			local has = self.calcsTab.mainOutput.Omni or 0
+			if omni and (omni > 0 or omni > has) then
+				t_insert(req, s_format("%s%d ^x7F7F7FOmni", main:StatColor(omni, 0, has), omni))
 			end
 		else
 			if str and (str > 14 or str > self.calcsTab.mainOutput.Str) then

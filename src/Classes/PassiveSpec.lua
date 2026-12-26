@@ -187,7 +187,16 @@ function PassiveSpecClass:Load(xml, dbFileName)
 				end
 			end
 		end
-		self:ImportFromNodeList(nil, tonumber(xml.attrib.classId), tonumber(xml.attrib.ascendClassId), tonumber(xml.attrib.secondaryAscendClassId or 0), hashList, self.hashOverrides, masteryEffects)
+		local ascendClassId = tonumber(xml.attrib.ascendClassId)
+		if xml.attrib.ascendancy then
+			-- The number of an ascendancy a server's mod added depends on which other mods the server has.
+			local class = self.tree.classes[tonumber(xml.attrib.classId)]
+			ascendClassId = 0
+			for id, ascendClass in pairs(class and class.classes or { }) do
+				if ascendClass.id == xml.attrib.ascendancy then ascendClassId = id end
+			end
+		end
+		self:ImportFromNodeList(nil, tonumber(xml.attrib.classId), ascendClassId, tonumber(xml.attrib.secondaryAscendClassId or 0), hashList, self.hashOverrides, masteryEffects)
 	elseif url then
 		self:DecodeURL(url)
 	end
@@ -216,6 +225,7 @@ function PassiveSpecClass:Save(xml)
 		-- New format
 		classId = tostring(self.curClassId),
 		ascendClassId = tostring(self.curAscendClassId),
+		ascendancy = self.treeVersion == moddedData.version and self.curAscendClass and self.curAscendClass.id or nil,
 		secondaryAscendClassId = tostring(self.curSecondaryAscendClassId),
 		nodes = table.concat(allocNodeIdList, ","),
 		masteryEffects = table.concat(masterySelections, ",")
@@ -366,7 +376,7 @@ function PassiveSpecClass:AllocateMasteryEffects(masteryEffects, endian)
 			end
 		end
 		local effect = self.tree.masteryEffects[effectId]
-		if effect then
+		if effect and self.allocNodes[id] then
 			self.allocNodes[id].sd = effect.sd
 			self.allocNodes[id].allMasteryOptions = false
 			self.allocNodes[id].reminderText = { "Tip: Right click to select a different effect" }
@@ -386,7 +396,8 @@ function PassiveSpecClass:AllocateMasteryEffects(masteryEffects, endian)
 		else
 			-- if there is no effect/selection on the latest tree then we do not want to allocate the mastery
 			self.allocNodes[id] = nil
-			self.nodes[id].alloc = false
+			-- A mod can have taken it out of the tree.
+			if self.nodes[id] then self.nodes[id].alloc = false end
 		end
 	end
 end
@@ -543,7 +554,7 @@ end
 -- Encodes the current spec into a URL, using the official skill tree's format
 -- Prepends the URL with an optional prefix
 function PassiveSpecClass:EncodeURL(prefix)
-	local a = { 0, 0, 0, 6, self.curClassId, bor(b_lshift(self.curSecondaryAscendClassId or 0, 2), self.curAscendClassId) }
+	local a = { 0, 0, 0, 6, self.curClassId, bor(b_lshift(self.curSecondaryAscendClassId or 0, 2), self.curAscendClassId < 4 and self.curAscendClassId or 0) }
 
 	local nodeCount = 0
 	local clusterCount = 0
@@ -625,7 +636,8 @@ function PassiveSpecClass:ResetAscendClass()
 		local ascendClass = self.curClass.classes[self.curAscendClassId] or self.curClass.classes[0]
 		local oldStartNodeId = ascendClass.startNodeId
 		if oldStartNodeId then
-			self.nodes[oldStartNodeId].alloc = false
+			-- The nodes can be those of another version by now, without an ascendancy that a mod added.
+			if self.nodes[oldStartNodeId] then self.nodes[oldStartNodeId].alloc = false end
 			self.allocNodes[oldStartNodeId] = nil
 		end
 	end
@@ -634,8 +646,9 @@ end
 function PassiveSpecClass:SelectAscendClass(ascendClassId)
 	self:ResetAscendClass()
 
-	self.curAscendClassId = ascendClassId
-	local ascendClass = self.curClass.classes[ascendClassId] or self.curClass.classes[0]
+	-- One that a mod added is not in the tree of another version.
+	self.curAscendClassId = self.curClass.classes[ascendClassId] and ascendClassId or 0
+	local ascendClass = self.curClass.classes[self.curAscendClassId]
 	self.curAscendClass = ascendClass
 	self.curAscendClassName = ascendClass.name
 	self.curAscendClassBaseName = ascendClass.id
@@ -662,7 +675,7 @@ function PassiveSpecClass:SelectSecondaryAscendClass(ascendClassId)
 		if ascendClass then
 			local oldStartNodeId = ascendClass.startNodeId
 			if oldStartNodeId then
-				self.nodes[oldStartNodeId].alloc = false
+				if self.nodes[oldStartNodeId] then self.nodes[oldStartNodeId].alloc = false end
 				self.allocNodes[oldStartNodeId] = nil
 			end
 		end
@@ -1395,10 +1408,12 @@ function PassiveSpecClass:BuildAllDependsAndPaths()
 						jewelDataTbl = data.readLUT(conqueredBy.id, node.id, jewelType)
 					end
 					--print("Need to Update: " .. node.id .. " [" .. node.dn .. "]")
-					if not next(jewelDataTbl) then
+					local legionNode = jewelDataTbl[1] and legionNodes[jewelDataTbl[1] + 1 - data.timelessJewelAdditions]
+					-- A server's mods can make a notable an ordinary passive: the data still has what a notable becomes.
+					if not legionNode or not legionNode.id:find("_small_") then
 						ConPrintf("Missing LUT: " .. data.timelessJewelTypes[jewelType])
 					else
-						self:ReplaceNode(node, legionNodes[jewelDataTbl[1] + 1 - data.timelessJewelAdditions])
+						self:ReplaceNode(node, legionNode)
 						for i, repStat in ipairs(node.sd) do
 							local statKey = legionNodes[jewelDataTbl[1] + 1 - data.timelessJewelAdditions].sortedStats[i]
 							local statMod = legionNodes[jewelDataTbl[1] + 1 - data.timelessJewelAdditions].stats[statKey]
@@ -2272,6 +2287,7 @@ function PassiveSpecClass:BuildSubgraph(jewel, parentSocket, id, upSize, importe
 	end
 
 	-- Create the small nodes
+	local smallStats = self.tree.clusterSkillStats and self.tree.clusterSkillStats[jewelData.clusterJewelSkill] or skill.stats
 	for index = 1, smallCount do
 		-- Get the index
 		local nodeIndex = smallIndexList[index]
@@ -2284,7 +2300,7 @@ function PassiveSpecClass:BuildSubgraph(jewel, parentSocket, id, upSize, importe
 			type = "Normal",
 			id = nodeId + nodeIndex,
 			dn = skill.name,
-			sd = copyTable(skill.stats),
+			sd = copyTable(smallStats),
 			icon = skill.icon,
 			expansionSkill = true,
 			group = subGraph.group,
@@ -2292,7 +2308,7 @@ function PassiveSpecClass:BuildSubgraph(jewel, parentSocket, id, upSize, importe
 			oidx = nodeIndex,
 		}
 		for _, line in ipairs(jewelData.clusterJewelAddedMods) do
-			t_insert(node.sd, line)
+			t_insert(node.sd, self.tree.clusterAlsoGrant and moddedData.ScaleAlsoGrant(line, self.tree.clusterAlsoGrant) or line)
 		end
 		t_insert(subGraph.nodes, node)
 		indicies[nodeIndex] = node

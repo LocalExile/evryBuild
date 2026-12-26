@@ -16,7 +16,7 @@ static class PathOfBuildingItems
 
     sealed record Equipped(byte Row, byte X, ItemCatalog.BaseType Type, Item Item, string Slot);
     sealed record ParsedMod(string Text, ModSection Section, bool Fractured, bool Crafted, bool Derived, double Range,
-        bool Enabled = true, bool HasInlineRange = false);
+        bool Enabled = true, bool HasInlineRange = false, bool Chosen = false);
     sealed record StatValue(string Id, int Value);
     static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
     static readonly Regex Tags = new(@"\{([^}:]+)(?::([^}]+))?\}", RegexOptions.CultureInvariant);
@@ -30,8 +30,10 @@ static class PathOfBuildingItems
 
     /// <param name="finish">Completes a parsed item from outside the build, such as the server's unique catalogue. It gets
     /// that item's own warnings, to replace any it makes obsolete.</param>
+    /// <param name="unique">What the server's catalogue has for a unique: its lines are read as its own modifiers first.</param>
     public static Result Materialize(PathOfBuildingBuild build, ItemCatalog catalog, string folder = "data",
-        Func<PathOfBuildingItem, ItemCatalog.BaseType, Item, List<string>, Item>? finish = null)
+        Func<PathOfBuildingItem, ItemCatalog.BaseType, Item, List<string>, Item>? finish = null,
+        Func<string, ItemCatalog.BaseType, Item, ItemSend.UniqueDefinition?>? unique = null)
     {
         if (catalog.Error is { } unavailable) throw new ArgumentException(unavailable);
         var errors = new List<string>();
@@ -50,7 +52,7 @@ static class PathOfBuildingItems
                 { row = PlayerInventories.Flask; x = (byte)(flask.Groups[1].Value[0] - '1'); }
                 else throw new PathOfBuildingUnsupportedException("this equipment slot is not implemented by the server");
                 var own = new List<string>();
-                var (type, item) = ParseItem(definition, catalog, folder, own);
+                var (type, item) = ParseItem(definition, catalog, folder, own, build.Tree.Version == "3_29_modded", unique);
                 if (finish is not null) item = finish(definition, type, item, own);
                 warnings.AddRange(own);
                 if (!PlayerInventories.Accepts(row, type.Class))
@@ -202,7 +204,8 @@ static class PathOfBuildingItems
     }
 
     internal static (ItemCatalog.BaseType Type, Item Item) ParseItem(PathOfBuildingItem definition,
-        ItemCatalog catalog, string folder, List<string> warnings)
+        ItemCatalog catalog, string folder, List<string> warnings, bool modded = false,
+        Func<string, ItemCatalog.BaseType, Item, ItemSend.UniqueDefinition?>? unique = null)
     {
         if (definition.HasAlternateVariants) throw new PathOfBuildingUnsupportedException("alternate item variants are not implemented");
         var lines = definition.Text.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -217,13 +220,15 @@ static class PathOfBuildingItems
         string baseName = lines[pos++];
         var ordinary = catalog.All.Where(t => t.Supported && !t.Id.Contains("Royale", StringComparison.OrdinalIgnoreCase)).ToArray();
         var bases = ordinary.Where(t => string.Equals(t.Name, baseName, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (bases.Length == 0) bases = ordinary.Where(t => string.Equals(t.GameName, baseName, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (bases.Length == 0 && rarity == ItemRarity.Magic)
         {
-            bases = ordinary.Where(t => baseName.Equals(t.Name, StringComparison.OrdinalIgnoreCase)
-                || baseName.Contains(" " + t.Name + " ", StringComparison.OrdinalIgnoreCase)
-                || baseName.StartsWith(t.Name + " ", StringComparison.OrdinalIgnoreCase)
-                || baseName.EndsWith(" " + t.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (bases.Length > 0) bases = bases.Where(t => t.Name.Length == bases.Max(b => b.Name.Length)).ToArray();
+            // The longest name in it, of the server or the game; of the same one the server's.
+            var named = ordinary.SelectMany(t => new[] { (Type: t, t.Name, Own: true), (Type: t, Name: t.GameName ?? "", Own: false) })
+                .Where(n => n.Name.Length > 0 && $" {baseName} ".Contains($" {n.Name} ", StringComparison.OrdinalIgnoreCase)).ToArray();
+            int longest = named.Select(n => n.Name.Length).DefaultIfEmpty().Max();
+            named = named.Where(n => n.Name.Length == longest).ToArray();
+            bases = named.Where(n => n.Own || !named.Any(o => o.Own)).Select(n => n.Type).ToArray();
         }
         if (bases.Length == 0)
             throw new PathOfBuildingUnsupportedException($"base '{baseName}' is unknown or unsupported in this client's data");
@@ -233,8 +238,10 @@ static class PathOfBuildingItems
         var item = ItemCatalog.Create(type, defenceBaseRoll: Item.MaximumDefenceBaseRoll) with { Rarity = rarity, Mods = [] };
         var rawMods = new List<ParsedMod>();
         var directMods = new List<(ItemMod Mod, bool Fractured)>();
+        var changedAffixes = new List<(string Id, IReadOnlyList<int> Values)>(); bool removedAffix = false;
         int implicitLines = 0, selectedVariant = definition.Variant ?? 1;
         bool hasImplicitMarker = false;
+        var variantGroups = new Dictionary<int, int>();
         int? exportedLevelRequirement = null;
         var percentile = new List<double>();
         var defenceDisplay = new Dictionary<string, int>();
@@ -242,7 +249,15 @@ static class PathOfBuildingItems
         {
             if (definition.Variant is null && raw.StartsWith("Selected Variant: ", StringComparison.Ordinal))
             { selectedVariant = Number(raw[18..], "selected variant", 1, 10000); continue; }
+            if (raw.StartsWith("Selected Variant Group: ", StringComparison.Ordinal))
+            {
+                var choice = raw[24..].Split('=', 2);
+                variantGroups[Number(choice[0], "variant group", 1, 10000)] = Number(choice.ElementAtOrDefault(1) ?? "", "selected variant", 1, 10000);
+            }
         }
+        // As CheckModLineVariant in Item.lua: with variant groups, a line that is only for a variant is of none of them and never shows.
+        bool Selected(int[] variants, int[] groups) => variantGroups.Count == 0 ? variants.Contains(selectedVariant)
+            : groups.Any(g => variantGroups.TryGetValue(g, out int variant) && variants.Contains(variant));
         foreach (string raw in lines.Skip(pos))
         {
             if (raw == "Corrupted") { item = item with { Corrupted = true }; continue; }
@@ -290,24 +305,36 @@ static class PathOfBuildingItems
             if (field == "Implicits") { implicitLines = Number(value, field, 0, 255); hasImplicitMarker = true; continue; }
             if (field is "Prefix" or "Suffix")
             {
-                var (text, flags, ranges) = ReadTags(value, selectedVariant);
+                var (text, flags, ranges) = ReadTags(value, Selected);
                 if (flags.Contains("excluded")) continue;
                 if (flags.Any(f => f != "fractured"))
                     throw new PathOfBuildingUnsupportedException($"unsupported affix flags in '{raw}'");
                 if (text == "None") continue;
                 var mod = catalog.Mods.ById(text) ?? throw new PathOfBuildingUnsupportedException($"modifier '{text}' is absent from this client");
-                if (mod.GenerationType != (field == "Prefix" ? 1 : 2)) throw new ArgumentException($"{text} is not a {field.ToLowerInvariant()}");
-                if (mod.Domain != type.ModDomain && mod.Domain != 9)
-                    throw new ArgumentException($"{text} is not an item modifier for {type.Name}");
+                if (catalog.Modded?.Removed.Contains(mod.Id) == true)
+                {
+                    warnings.Add($"Skipped modifier on {type.Name}: the server doesn't have '{text}'.");
+                    removedAffix = true;
+                    continue;
+                }
+                bool Is(ModCatalog.Mod kind) => kind.GenerationType == (field == "Prefix" ? 1 : 2);
+                bool Fits(ModCatalog.Mod kind) => kind.Domain == type.ModDomain || kind.Domain == 9;
+                // The item can be older than the server's change of what kind of modifier it is.
+                var before = catalog.Modded?.Modifiers.ContainsKey(mod.Id) == true ? catalog.GameMods.ById(text) : null;
+                if (!(Is(mod) && Fits(mod)) && before is not null && Is(before) && Fits(before))
+                    warnings.Add($"{type.Name}: kept '{text}', which the server doesn't have as a {field.ToLowerInvariant()} of this item any more.");
+                else if (!Is(mod)) throw new ArgumentException($"{text} is not a {field.ToLowerInvariant()}");
+                else if (!Fits(mod)) throw new ArgumentException($"{text} is not an item modifier for {type.Name}");
                 if (ranges.Length > 1 && ranges.Any(r => r != ranges[0]))
                     throw new ArgumentException($"{text} has independent rolls which cannot be mapped safely to native stat order");
                 double range = ranges.Length == 0 ? 0.5 : ranges[0];
                 directMods.Add((new(ModSection.Explicit, mod.Hash,
                     [.. mod.Stats.Select(s => checked((int)Math.Floor(s.Min + (s.Max - (double)s.Min) * range + 0.5)))]), flags.Contains("fractured")));
+                if (catalog.Modded?.Modifiers.ContainsKey(mod.Id) == true) changedAffixes.Add((mod.Id, directMods[^1].Mod.Values));
                 continue;
             }
             // Radius and Limited to restate a jewel's modifiers, which the client reads for itself.
-            if (field is "Unique ID" or "League" or "Crafted" or "Variant" or "Selected Variant" or "Source" or "Upgrade"
+            if (field is "Unique ID" or "League" or "Crafted" or "Variant" or "Selected Variant" or "Selected Variant Group" or "Source" or "Upgrade"
                 or "Requirements" or "Item Class" or "Radius" or "Limited to") continue;
             if (field == "Intangibility")
             { warnings.Add($"{type.Name}: skipped Intangibility {value}, which LocalExile does not model."); continue; }
@@ -322,10 +349,13 @@ static class PathOfBuildingItems
             { defenceDisplay[field.Replace(" ", "")] = Number(value, field, 0, int.MaxValue); continue; }
             if (field is "Ward" or "WardBasePercentile" or "Version" or "Selected Version"
                 or "Cluster Jewel Skill" or "Cluster Jewel Node Count" or "Unreleased"
-                || raw.Contains(" Alt Variant", StringComparison.Ordinal) || raw.StartsWith("Selected Variant Group", StringComparison.Ordinal))
+                || raw.Contains(" Alt Variant", StringComparison.Ordinal))
                 throw new PathOfBuildingUnsupportedException($"unsupported item property '{raw}'");
 
-            var (line, tags, rangeValues) = ReadTags(raw, selectedVariant);
+            var (line, tags, rangeValues) = ReadTags(raw, Selected);
+            // The base of each variant. PoB doesn't number these with the modifiers.
+            if (!hasImplicitMarker && line != raw && ordinary.Any(t => line.Equals(t.Name, StringComparison.OrdinalIgnoreCase)
+                || line.Equals(t.GameName, StringComparison.OrdinalIgnoreCase))) continue;
             // Implicits counts physical text lines, including lines from inactive variants.
             bool implicitSection = implicitLines-- > 0;
             if (tags.Contains("excluded"))
@@ -335,6 +365,7 @@ static class PathOfBuildingItems
                 rawMods.Add(new("", excludedSection, false, false, false, 1, false));
                 continue;
             }
+            bool chosen = tags.Remove("chosen");
             if (tags.Any(t => t is not ("crafted" or "fractured" or "implicit" or "enchant" or "scourge" or "prefix" or "suffix"
                 or "exarch" or "eater" or "mutated" or "crucible")))
                 throw new PathOfBuildingUnsupportedException($"unsupported modifier flags in '{raw}'");
@@ -343,13 +374,19 @@ static class PathOfBuildingItems
             ModSection section = tags.Contains("enchant") ? ModSection.Enchant : tags.Contains("scourge") ? ModSection.Scourge
                 : implicitSection || tags.Contains("implicit") ? ModSection.Implicit : ModSection.Explicit;
             rawMods.Add(new(line, section, tags.Contains("fractured"), tags.Contains("crafted"),
-                tags.Contains("prefix") || tags.Contains("suffix"), lineRange, HasInlineRange: rangeValues.Length > 0));
+                tags.Contains("prefix") || tags.Contains("suffix"), lineRange, HasInlineRange: rangeValues.Length > 0, Chosen: chosen));
         }
         if (implicitLines > 0) throw new ArgumentException("the Implicits count exceeds the modifier lines");
         var mods = new List<(ItemMod Mod, bool Fractured)>(directMods);
-        bool omittedModifiers = false;
+        // With a server's mods, evryBuild can have other numbers than the data folder: the mods changed since, or it is another server's.
+        bool omittedModifiers = modded || catalog.Modded is { ChangesItems: true };
         var unresolved = new List<(ParsedMod Line, string Reason)>();
         var translated = new List<(ParsedMod Line, ItemMod Mod)>();
+        var affixLines = new List<ModText.Line>();
+        // Of these the server's catalogue doesn't have the player's choice, so a line that is left out stays left out.
+        bool choices = variantGroups.Count > 0 || item.Rarity == ItemRarity.Unique && catalog.Modded?.Changed(title!, type)?.Choices == true;
+        // An imported item has no marks that say which lines were chosen: then each of them can be.
+        bool marked = rawMods.Any(m => m.Chosen);
         int modIndex = 0;
         // PoB ItemsTab:Load numbers the separate modifier lists, including inactive variant lines.
         foreach (var rawMod in rawMods.OrderBy(m => m.Section switch
@@ -370,27 +407,41 @@ static class PathOfBuildingItems
                 }
                 roll = rawMod.Range;
             }
-            var line = rawMod with { Text = Ranges.Replace(rawMod.Text, m => Math.Floor(double.Parse(m.Groups[1].Value, Invariant)
-                + (double.Parse(m.Groups[2].Value, Invariant) - double.Parse(m.Groups[1].Value, Invariant)) * roll + 0.5).ToString(Invariant)) };
-            if (line.Derived && directMods.Count > 0) continue; // These lines are generated from the exact Prefix/Suffix ids.
-            try { translated.Add((line, ResolveMod(line, type, item, catalog))); }
+            var line = rawMod with { Text = Ranges.Replace(rawMod.Text, m => Rolled(m.Groups[1].Value, m.Groups[2].Value, roll)) };
+            // These lines are generated from the exact Prefix/Suffix ids.
+            if (line.Derived && (directMods.Count > 0 || removedAffix)) { affixLines.Add(new(line.Section, line.Text)); continue; }
+            try { translated.Add((line, ResolveMod(line, type, item, catalog, warnings))); }
             catch (PathOfBuildingUnsupportedException e) { unresolved.Add((line, e.Message)); }
         }
+        // The text is of when the item was crafted, which can be before the server's mods changed.
+        foreach (var (id, values) in changedAffixes)
+            if (!Shows(affixLines, id, values, [.. directMods.Select(m => m.Mod)], catalog))
+                warnings.Add($"{type.Name}: '{id}' has the server's values ({string.Join(", ", values)}), which the item's text doesn't show.");
         if (unresolved.Count > 0)
         {
             // Translated lines are offered too: one of them can be a line of a hybrid whose other lines are unresolved.
             var texts = unresolved.Select(u => u.Line).Concat(translated.Select(t => t.Line))
                 .Select(l => new ModText.Line(l.Section, l.Text)).ToArray();
-            var found = ModText.Embedded.Resolve(texts, type, item, catalog.Mods).Where(f => f.Lines.Any(i => i < unresolved.Count)).ToArray();
-            foreach (var match in found)
+            var known = item.Rarity == ItemRarity.Unique ? unique?.Invoke(title!, type, item) : null;
+            var ownMods = item.Rarity == ItemRarity.Unique ? OwnMods(known, catalog.Modded?.Changed(title!, type), type) : null;
+            var found = ModText.Embedded.Resolve(texts, type, item, catalog.GameMods, catalog.Modded, ownMods)
+                .Where(f => f.Lines.Any(i => i < unresolved.Count)).ToArray();
+            for (int f = 0; f < found.Length; f++)
             {
+                var match = found[f] = catalog.WithServerValues(found[f], out bool rolled, out bool unshown);
+                if (unshown)
+                    warnings.Add($"{type.Name}: '{string.Join(", ", match.Lines.Select(i => texts[i].Text))}' has the server's value, which its text doesn't show.");
+                if (rolled)
+                    warnings.Add($"{type.Name}: '{string.Join(", ", match.Lines.Select(i => texts[i].Text))}' uses the top of a roll its text doesn't have.");
                 mods.Add((match.Mod, match.Lines.Any(i => i < unresolved.Count ? unresolved[i].Line.Fractured : translated[i - unresolved.Count].Line.Fractured)));
-                if (match.OutsideRoll)
-                    warnings.Add($"{type.Name}: kept a value beyond the native roll of '{string.Join(", ", match.Lines.Select(i => texts[i].Text))}'.");
+                if (match.Lost)
+                    warnings.Add($"{type.Name}: the game's own value is used for '{string.Join(", ", match.Lines.Select(i => texts[i].Text))}'.");
+                else if (match.OutsideRoll && catalog.Modded?.Allows(match.Mod) != true)
+                    warnings.Add($"{type.Name}: kept a value beyond the game's own roll of '{string.Join(", ", match.Lines.Select(i => texts[i].Text))}'.");
             }
             var named = found.SelectMany(f => f.Lines).ToHashSet();
             for (int i = 0; i < unresolved.Count; i++)
-                if (!named.Contains(i)) warnings.Add($"Skipped modifier on {type.Name}: {unresolved[i].Reason}.");
+                if (!named.Contains(i)) warnings.Add($"Skipped {(choices && (unresolved[i].Line.Chosen || !marked) ? ChosenModifier : "modifier")} on {type.Name}: {unresolved[i].Reason}.");
             translated = [.. translated.Where((_, i) => !named.Contains(i + unresolved.Count))];
             // The strict checks below compare this client's own numbers with PoB's. Text matches can differ slightly.
             omittedModifiers = true;
@@ -403,7 +454,7 @@ static class PathOfBuildingItems
             Mods = [.. mods.Where(m => m.Fractured).Concat(mods.Where(m => !m.Fractured)).Select(m => m.Mod)],
             FracturedCount = checked((byte)mods.Count(m => m.Fractured && m.Mod.Section == ModSection.Explicit)),
         };
-        item = WithHiddenDefenceMod(item, type, title, catalog.Mods);
+        item = WithHiddenDefenceMod(item, type, title, catalog.Mods, catalog.Modded);
         if (exportedLevelRequirement is int required && required != ItemModStats.LevelRequirement(item, type.DropLevel, catalog.Mods))
         {
             if (!omittedModifiers)
@@ -443,10 +494,20 @@ static class PathOfBuildingItems
         return (type, item);
     }
 
-    static (string Text, HashSet<string> Flags, double[] Ranges) ReadTags(string raw, int selectedVariant)
+    // With one decimal more than the range has, as evryBuild shows it: half of a leech of 0.4% to 0.5% is 0.45%, not 0%.
+    static string Rolled(string low, string high, double roll)
+    {
+        int decimals = Math.Min(8, new[] { low, high }.Max(n => n.Contains('.') ? n.Length - n.IndexOf('.') : 0));
+        double scale = Math.Pow(10, decimals), min = Math.Round(double.Parse(low, Invariant) * scale), max = Math.Round(double.Parse(high, Invariant) * scale);
+        return (Math.Floor(min + (max - min) * roll + 0.5) / scale).ToString(Invariant);
+    }
+
+    static (string Text, HashSet<string> Flags, double[] Ranges) ReadTags(string raw, Func<int[], int[], bool> selected)
     {
         var flags = new HashSet<string>(StringComparer.Ordinal);
         double[] ranges = [];
+        int[]? variants = null; int[] groups = [];
+        static int[] Ids(string list) => [.. list.Split(',').Select(v => int.TryParse(v, out int id) ? id : 0)];
         foreach (Match tag in Tags.Matches(raw))
         {
             string name = tag.Groups[1].Value, value = tag.Groups[2].Value;
@@ -455,13 +516,13 @@ static class PathOfBuildingItems
                 ranges = value.Split(',').Select(v => double.TryParse(v, NumberStyles.Float, Invariant, out double r) && double.IsFinite(r) && r >= 0 && r <= 1
                     ? r : throw new ArgumentException($"invalid roll range '{value}'")).ToArray();
             }
-            else if (name == "variant")
-            {
-                if (!value.Split(',').Any(v => int.TryParse(v, out int variant) && variant == selectedVariant)) flags.Add("excluded");
-            }
+            else if (name == "variant") variants = Ids(value);
+            else if (name == "group") groups = Ids(value);
             else if (name == "disabled") flags.Add("excluded");
             else if (name != "tags") flags.Add(name);
         }
+        if (variants is not null ? !selected(variants, groups) : groups.Length > 0) flags.Add("excluded");
+        else if (variants is not null) flags.Add("chosen");
         return (Tags.Replace(raw, "").Trim(), flags, ranges);
     }
 
@@ -471,7 +532,7 @@ static class PathOfBuildingItems
 
     // PoB omits hidden zero-ES modifiers and zero-valued defence lines from these unique exports.
     // Restore only verified native identities, before matching displayed defences or level requirements.
-    static Item WithHiddenDefenceMod(Item item, ItemCatalog.BaseType type, string? title, ModCatalog mods)
+    static Item WithHiddenDefenceMod(Item item, ItemCatalog.BaseType type, string? title, ModCatalog mods, ModdedMods? modded)
     {
         if (item.Rarity != ItemRarity.Unique) return item;
         var identity = title switch
@@ -485,12 +546,15 @@ static class PathOfBuildingItems
         if (type.Id != "Metadata/Items/Armours/BodyArmours/" + identity.Base)
             throw new ArgumentException($"unique '{title}' does not match this native base");
         var mod = mods.ById(identity.Mod);
-        if (mod is null || mod.Stats.Count != 1
+        // A server can take it away, or give it more to do.
+        if (modded?.Removed.Contains(identity.Mod) == true) return item;
+        bool changed = modded?.Modifiers.ContainsKey(identity.Mod) == true;
+        if (mod is null || !changed && (mod.Stats.Count != 1
             || mod.Stats[0].Id != "local_unique_tabula_rasa_no_requirement_or_energy_shield"
-            || mod.Stats[0].Min != 1 || mod.Stats[0].Max != 1)
+            || mod.Stats[0].Min != 1 || mod.Stats[0].Max != 1))
             throw new ArgumentException($"the hidden defence modifier for '{title}' is unavailable in this client's data");
         return item.Mods.Any(m => m.Hash == mod.Hash) ? item
-            : item with { Mods = [.. item.Mods, new(ModSection.Hidden, mod.Hash, [1])] };
+            : item with { Mods = [.. item.Mods, new(ModSection.Hidden, mod.Hash, [.. mod.Stats.Select(s => s.Max)])] };
     }
 
     static Item WithName(Item item, string title, string folder, List<string> warnings)
@@ -524,8 +588,67 @@ static class PathOfBuildingItems
         return item;
     }
 
-    static ItemMod ResolveMod(ParsedMod line, ItemCatalog.BaseType type, Item item, ItemCatalog catalog)
+    // An implicit and an explicit modifier of a unique can have the same text. Without implicits of its own it has the base's.
+    // The options a player chooses from are only in what the server changed, in no section.
+    static HashSet<(ModSection, string)> OwnMods(ItemSend.UniqueDefinition? known, ModdedMods.Unique? changed, ItemCatalog.BaseType type)
     {
+        string[] mods = known?.Mods ?? [], implicits = known?.Implicits ?? [.. (type.Implicits ?? []).Select(m => m.Id)];
+        var options = (changed?.Tops.Keys.Select(k => k.Mod) ?? []).Except(mods.Concat(implicits), StringComparer.OrdinalIgnoreCase).ToArray();
+        return [.. mods.Concat(options).Select(id => (ModSection.Explicit, id.ToLowerInvariant())),
+            .. implicits.Concat(options).Select(id => (ModSection.Implicit, id.ToLowerInvariant()))];
+    }
+
+    internal const string ChosenModifier = "chosen modifier";
+
+    // How evryBuild shows a modifier no text describes. Its values are not in the line.
+    static readonly Regex OwnEffect = new(@"^Has an effect of its own \((.+)\)$", RegexOptions.CultureInvariant);
+
+    /// <summary>Whether the lines of an item's affixes have these values of one of them. A line that several affixes have shows their sum.</summary>
+    internal static bool Shows(List<ModText.Line> lines, string id, IReadOnlyList<int> values, ItemMod[] affixes, ItemCatalog catalog)
+    {
+        if (catalog.Mods.ById(id) is { } own && catalog.GameMods.ById(id) is { } game && catalog.Modded?.Keeps(game) == true && own.Stats.Count == game.Stats.Count)
+        {
+            bool read = false;
+            foreach (var text in ModText.Embedded.Readings(game, ModSection.Explicit, lines))
+            {
+                if (Fits(text)) return true;
+                read = true;
+            }
+            if (read) return false;
+        }
+        // The game's text doesn't have it: all there is to go by is the numbers.
+        var shown = lines.SelectMany(l => ModText.Numbers(l.Text)).Select(Math.Abs).ToHashSet();
+        IReadOnlyList<ModCatalog.ModStat> stats = catalog.Mods.ById(id)?.Stats ?? [], before = catalog.GameMods.ById(id)?.Stats ?? [];
+        // Nor does every text have what the server didn't change, such as a radius.
+        bool Unchanged(int i) => i < stats.Count && i < before.Count && stats[i] == before[i] && stats[i].Min == stats[i].Max;
+        return Enumerable.Range(0, values.Count).All(i => Unchanged(i) || Math.Abs((long)values[i]) <= 1 || shown.Contains(Math.Abs((double)values[i]))
+            || i < stats.Count && shown.Any(n => ModText.Shows(stats[i].Id, values[i], n)));
+
+        bool Fits(ModText.Reading text)
+        {
+            var numbers = text.Lines.SelectMany(i => ModText.Numbers(lines[i].Text)).Select(Math.Abs).ToHashSet();
+            return Enumerable.Range(0, values.Count).All(i =>
+            {
+                if (text.Untold.Contains(i)) return Math.Abs((long)values[i]) <= 1 || own.Stats[i] == game.Stats[i] || numbers.Contains(Math.Abs((double)values[i]));
+                // One fixed number has to be the one shown for it. A roll is rounded more than once, as is a sum.
+                if (text.Shown[i] is { } number && own.Stats[i].Min == own.Stats[i].Max
+                    && affixes.Count(m => catalog.Mods.ByHash(m.Hash)?.Stats.Any(s => s.Id == own.Stats[i].Id) == true) <= 1)
+                    return ModText.Shows(own.Stats[i].Id, values[i], number);
+                long sum = affixes.Sum(m => catalog.Mods.ByHash(m.Hash) is { } other ? other.Stats.Zip(m.Values).Where(v => v.First.Id == own.Stats[i].Id).Sum(v => (long)v.Second) : 0);
+                return Math.Min(Math.Abs(text.Values[i] - (long)values[i]), Math.Abs(text.Values[i] - sum)) <= text.Precision[i];
+            });
+        }
+    }
+
+    static ItemMod ResolveMod(ParsedMod line, ItemCatalog.BaseType type, Item item, ItemCatalog catalog, List<string> warnings)
+    {
+        if (OwnEffect.Match(line.Text) is { Success: true } named && catalog.Mods.ById(named.Groups[1].Value) is { } effect
+            && catalog.Modded?.Removed.Contains(effect.Id) != true)
+        {
+            if (effect.Stats.Any(s => s.Min != s.Max))
+                warnings.Add($"'{line.Text}' uses the top of its roll; evryBuild's text doesn't have the values.");
+            return new(line.Section, effect.Hash, [.. effect.Stats.Select(s => s.Max)]);
+        }
         var values = Translate(line.Text, type);
         if (values is null) throw new PathOfBuildingUnsupportedException($"unsupported {line.Section.ToString().ToLowerInvariant()} modifier '{line.Text}'");
         IEnumerable<ModCatalog.Mod> pool;
@@ -536,9 +659,9 @@ static class PathOfBuildingItems
             : item.Rarity == ItemRarity.Unique ? m.Domain == type.ModDomain && m.GenerationType == 3
             : line.Section == ModSection.Implicit ? m.Domain == type.ModDomain && m.GenerationType == 3
             : m.Domain == type.ModDomain && m.GenerationType is 1 or 2 && m.Level <= item.ItemLevel && m.WeightFor(type.Tags) > 0);
-        var candidates = pool.Where(m => m.Stats.Count == values.Count
+        var candidates = pool.Where(m => m.Stats.Count == values.Count && catalog.Modded?.Removed.Contains(m.Id) != true
             && m.Stats.All(s => values.Any(v => v.Id == s.Id && v.Value >= Math.Min(s.Min, s.Max) && v.Value <= Math.Max(s.Min, s.Max))))
-            .OrderBy(m => m.Stats.Sum(s => (long)Math.Abs(s.Max - s.Min))).ThenByDescending(m => m.Level).ThenBy(m => m.Id, StringComparer.Ordinal).ToArray();
+            .OrderBy(m => m.Stats.Sum(s => Math.Abs((long)s.Max - s.Min))).ThenByDescending(m => m.Level).ThenBy(m => m.Id, StringComparer.Ordinal).ToArray();
         if (candidates.Length == 0)
             throw new PathOfBuildingUnsupportedException($"no native modifier with matching stats and rolls for '{line.Text}' on {type.Name} at item level {item.ItemLevel}");
         var chosen = candidates[0];
@@ -549,6 +672,8 @@ static class PathOfBuildingItems
     // descriptions fail closed. Mod IDs, tiers and allowed rolled values still come from the installed client's tables.
     static IReadOnlyList<StatValue>? Translate(string text, ItemCatalog.BaseType type)
     {
+        // More than an item can save.
+        if (ModText.Numbers(text).Any(n => Math.Abs(n) > int.MaxValue)) return null;
         bool weapon = type.Components.Contains("Weapon");
         bool armour = type.Components.Contains("Armour");
         bool flask = type.Components.Contains("Flask");

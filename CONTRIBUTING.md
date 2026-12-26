@@ -6,8 +6,8 @@ and submit pull requests against `master`.
 
 For this fork's external SQLite integration, start with [setup and compatibility](docs/LocalExile.md),
 [validation](tests/evrybuild/README.md) and [local packaging](RELEASE.md).
-The integration lives in `src/Modules/LocalExile.lua`, `src/Modules/LocalExileNative.lua` and
-`tools/LocalExile.Export/`; it must work with unmodified LocalExile, without a server API or network calls.
+The integration lives in `src/Modules/LocalExile.lua`, `src/Modules/LocalExileNative.lua`, `src/Modules/ModdedData.lua`
+and `tools/LocalExile.Export/`; it must work with unmodified LocalExile, without a server API or network calls.
 Keep loadable items/gems/passives even when gameplay support is missing, and report encoding omissions explicitly.
 Compatibility rules belong to `tools/LocalExile.Export/compatibility.json`: mark unverified mechanics **unknown**,
 and attach evidence to new implemented/partial/unimplemented rules.

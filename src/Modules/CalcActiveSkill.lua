@@ -616,7 +616,7 @@ function calcs.buildActiveSkillModList(env, activeSkill)
 
 	-- Find totem level
 	if skillFlags.totem then
-		activeSkill.skillData.totemLevel = activeEffect.grantedEffectLevel.levelRequirement
+		activeSkill.skillData.totemLevel = activeEffect.grantedEffectLevel.levelRequirement or 1
 	end
 
 	-- Add active mine multiplier

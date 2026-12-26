@@ -58,6 +58,8 @@ local PassiveTreeClass = newClass("PassiveTree")
 
 function PassiveTreeClass:PassiveTree(treeVersion)
 	self.treeVersion = treeVersion
+	-- Where its files are: the modded version is the bundled one, changed.
+	self.dataVersion = moddedData.BaseVersion(treeVersion)
 	local versionNum = treeVersions[treeVersion].num
 
 	self.legion = require("Data.TimelessJewelData.LegionPassives")
@@ -67,13 +69,13 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 
 	ConPrintf("Loading passive tree data for version '%s'...", treeVersions[treeVersion].display)
 	local treeText
-	local treeFile = io.open("TreeData/"..treeVersion.."/tree.lua", "r")
+	local treeFile = io.open("TreeData/"..self.dataVersion.."/tree.lua", "r")
 	if treeFile then
 		treeText = treeFile:read("*a")
 		treeFile:close()
 	else
 		local page
-		local pageFile = io.open("TreeData/"..treeVersion.."/data.json", "r")
+		local pageFile = io.open("TreeData/"..self.dataVersion.."/data.json", "r")
 		if pageFile then
 			ConPrintf("Converting passive tree data json")
 			page = pageFile:read("*a")
@@ -88,12 +90,15 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 		else
 			treeText = "return " .. jsonToLua(page)
 		end
-		treeFile = io.open("TreeData/"..treeVersion.."/tree.lua", "w")
+		treeFile = io.open("TreeData/"..self.dataVersion.."/tree.lua", "w")
 		treeFile:write(treeText)
 		treeFile:close()
 	end
 	for k, v in pairs(assert(loadstring(treeText))()) do
 		self[k] = v
+	end
+	if treeVersion == moddedData.version and not moddedData.treeFailed then
+		moddedData:PatchTree(self)
 	end
 
 	self.size = m_min(self.max_x - self.min_x, self.max_y - self.min_y) * 1.1
@@ -253,20 +258,20 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 		if not self.sprites then
 			ConPrintf("Loading passive tree sprite data for version '%s'...", treeVersions[treeVersion].display)
 			local spriteText
-			local spriteFile = io.open("TreeData/"..treeVersion.."/sprites.lua", "r")
+			local spriteFile = io.open("TreeData/"..self.dataVersion.."/sprites.lua", "r")
 			if spriteFile then
 				spriteText = spriteFile:read("*a")
 				spriteFile:close()
 			else
 				local page
-				local pageFile = io.open("TreeData/"..treeVersion.."/sprites.json", "r")
+				local pageFile = io.open("TreeData/"..self.dataVersion.."/sprites.json", "r")
 				if pageFile then
 					ConPrintf("Converting passive tree sprites json")
 					page = pageFile:read("*a")
 					pageFile:close()
 					spriteText = "return " .. jsonToLua(page)
 				end
-				spriteFile = io.open("TreeData/"..treeVersion.."/sprites.lua", "w")
+				spriteFile = io.open("TreeData/"..self.dataVersion.."/sprites.lua", "w")
 				spriteFile:write(spriteText)
 				spriteFile:close()
 			end
@@ -309,6 +314,9 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 				[4] = (y + h) / sheet.height
 			}
 		end
+	end
+	if treeVersion == moddedData.version and not moddedData.treeFailed then
+		moddedData:AddOldSprites(self)
 	end
 
 	local bloodlineSpriteTypes = {
@@ -606,6 +614,40 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 		self:ProcessNode(node)
 	end
 
+	-- What they put on the tree is still made by cluster jewels, which know it by the game's name.
+	for _, node in pairs(self.nodes) do
+		if node.clusterForm then
+			local form = copyTable(node, true)
+			form.__index, form.linkedId, form.g, form.group, form.x, form.y = form, { }, nil, nil, nil, nil
+			form.out, form["in"], form.power = { }, { }, nil
+			form.dn, form.name, form.type = node.clusterForm.name, node.clusterForm.name, node.clusterForm.type
+			form.isNotable, form.isKeystone, form.isMastery, form.isJewelSocket = form.type == "Notable" or nil, form.type == "Keystone" or nil, nil, nil
+			form.ascendancyName, form.isAscendancyStart, form.isMultipleChoice, form.isMultipleChoiceOption, form.masteryEffects = nil, nil, nil, nil, nil
+			form.sd, form.stats = copyTable(node.sd), copyTable(node.stats)
+			form.keystoneMod = nil
+			self:ProcessStats(form)
+			self.clusterNodeMap[form.dn] = form
+		end
+	end
+
+	-- What a LocalExile server's mods renamed is also known by the game's name, unless another passive has it now.
+	for _, node in pairs(self.nodes) do
+		local name = node.formerName
+		local map = name and (node.type == "Keystone" and self.keystoneMap or node.ascendancyName and self.ascendancyMap or node.type == "Notable" and self.notableMap)
+		if map and not map[name:lower()] and map[node.dn:lower()] == node then
+			map[name:lower()] = node
+			if node.type == "Keystone" then map[name] = node end
+		end
+	end
+	-- What a keystone does is looked up by its name. One that isn't a keystone on the tree still is one in a cluster jewel.
+	for _, node in pairs(self.nodes) do
+		local name = node.clusterForm and node.clusterForm.type == "Keystone" and node.clusterForm.name
+		if name then
+			-- Another can have the name in other capitals.
+			for _, key in ipairs({ name, name:lower() }) do self.keystoneMap[key] = self.keystoneMap[key] or self.clusterNodeMap[name] end
+		end
+	end
+
 	-- Pregenerate the polygons for the node connector lines
 	self.connectors = { }
 	for _, node in pairs(self.nodes) do
@@ -614,8 +656,8 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 				otherId = tonumber(otherId)
 			end
 			local other = nodeMap[otherId]
-			t_insert(node.linkedId, otherId)
-			if node.type ~= "ClassStart" and other.type ~= "ClassStart"
+			if other then t_insert(node.linkedId, otherId) end
+			if other and node.type ~= "ClassStart" and other.type ~= "ClassStart"
 				and node.type ~= "Mastery" and other.type ~= "Mastery"
 				and node.ascendancyName == other.ascendancyName
 				and not node.isProxy and not other.isProxy
@@ -631,7 +673,7 @@ function PassiveTreeClass:PassiveTree(treeVersion)
 			if type(otherId) == "string" then
 				otherId = tonumber(otherId)
 			end
-			t_insert(node.linkedId, otherId)
+			if nodeMap[otherId] then t_insert(node.linkedId, otherId) end
 		end
 	end
 
@@ -894,10 +936,10 @@ function PassiveTreeClass:LoadImage(imgName, url, data, ...)
 	if imgFile then
 		imgFile:close()
 	else
-		imgFile = io.open("TreeData/"..self.treeVersion.."/"..imgName, "r")
+		imgFile = io.open("TreeData/"..self.dataVersion.."/"..imgName, "r")
 		if imgFile then
 			imgFile:close()
-			imgName = self.treeVersion.."/"..imgName
+			imgName = self.dataVersion.."/"..imgName
 		else
 			ConPrintf("Bundled tree image unavailable: %s", imgName)
 		end
