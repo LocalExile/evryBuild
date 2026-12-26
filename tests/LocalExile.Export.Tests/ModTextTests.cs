@@ -14,7 +14,7 @@ public sealed class ModTextTests : IDisposable
         ("local_armour", true), ("armour", false), ("local_es", true), ("leech", false), ("recovery", false), ("life", false), ("burst_on_hit_%", false), ("max_fortification_+1_per_5", false),
         // Of the game, which shows them for each second, in hundredths, seconds, fifths, and for each second with two decimals.
         ("base_mana_regeneration_rate_per_minute", false), ("life_leech_from_any_damage_permyriad", false), ("adrenaline_on_vaal_skill_use_duration_ms", false),
-        ("old_do_not_use_life_leech_from_physical_damage_%", false), ("life_regeneration_rate_per_minute_%", false),
+        ("old_do_not_use_life_leech_from_physical_damage_%", false), ("life_regeneration_rate_per_minute_%", false), ("mana_regeneration_rate_per_minute_%", false),
     ];
 
     public ModTextTests()
@@ -83,10 +83,10 @@ public sealed class ModTextTests : IDisposable
             Row(40, "Many", 3, 1, (5, 1, 1)),
             Row(42, "ManaRange", 3, 1, (8, 196, 240)),
             // Their texts are the bundled ones.
-            Row(44, "BaseManaRegenerationInfluence1_____", 1, 1, (12, 18, 18)),
+            Row(44, "BaseManaRegenerationInfluence1_____", 1, 1, (13, 18, 18)),
             Row(45, "OnslaughtWhenHitNewEssence1", 1, 1, (10, 6000, 6000)),
             Row(46, "DelveRingFireLeech1", 1, 1, (9, 20, 20)),
-            Row(47, "ConsecratedGroundStationaryInfluenceMaven", 1, 1, (10, 1000, 1000)),
+            Row(47, "ConsecratedGroundStationaryInfluenceMaven", 1, 1, (4, 18, 18), (10, 1000, 1000)),
             Row(43, "Focus", 3, 1, (4, 1, 1), (10, 4000, 4000)),
             Row(41, "OnlyPercent", 3, 1, (12, 100, 100)),
         }));
@@ -292,7 +292,7 @@ public sealed class ModTextTests : IDisposable
         var text = Assert.Single(Text.Readings(mods.ById(id)!, ModSection.Explicit, [new(ModSection.Explicit, line)]));
         Assert.Empty(text.Untold);
         Assert.InRange(value, text.Values[0] - text.Precision[0], text.Values[0] + text.Precision[0]);
-        Assert.InRange(text.Precision[0], 0, 100);
+        Assert.InRange(text.Precision[0], 0, 101);
     }
 
     [Theory]
@@ -312,10 +312,14 @@ public sealed class ModTextTests : IDisposable
         Assert.Equal(shows, ModText.Shows(stat, value, number));
 
     [Theory]
-    [InlineData("BaseManaRegenerationInfluence1_____", "20", 20, "0.33", true)]
+    [InlineData("BaseManaRegenerationInfluence1_____", "21", 21, "0.4", true)]
+    [InlineData("BaseManaRegenerationInfluence1_____", "27,45", 36, "0.7", true)] // rounded twice
     [InlineData("BaseManaRegenerationInfluence1_____", "24", 24, "0.3", false)]
     [InlineData("BaseManaRegenerationInfluence1_____", "18,27", 25, "0.5", true)] // a roll: 0.45 of 0.3 to 0.5
     [InlineData("BaseManaRegenerationInfluence1_____", "9,18", 14, "0.3", true)]
+    [InlineData("DelveRingFireLeech1", "10,30", 11, "0.2", false)] // a roll, and still the game's text
+    [InlineData("DelveRingFireLeech1", "10,30", 11, "0.11", true)]
+    [InlineData("OnslaughtWhenHitNewEssence1", "4000,8000", 5333, "5.3", true)]
     [InlineData("OnslaughtWhenHitNewEssence1", "6822", 6822, "6.82", true)]
     [InlineData("OnslaughtWhenHitNewEssence1", "6822", 6822, "6", false)]
     [InlineData("DelveRingFireLeech1", "25", 25, "0.25", true)]
@@ -331,17 +335,18 @@ public sealed class ModTextTests : IDisposable
     [InlineData("Effects of Consecrated Ground you create Linger for 2 seconds", true)] // the game's is "1 second"
     [InlineData("Effects of Consecrated Ground you create Linger for 3 seconds", false)]
     public void An_affix_whose_wording_changes_with_its_number_shows_it(string line, bool shows) =>
-        Assert.Equal(shows, ShowsAffix("ConsecratedGroundStationaryInfluenceMaven", "2000", 2000, line));
+        Assert.Equal(shows, ShowsAffix("ConsecratedGroundStationaryInfluenceMaven", "2000", 2000, line, 18));
 
-    bool ShowsAffix(string id, string stat, int value, string line)
+    bool ShowsAffix(string id, string stat, int value, string line, params int[] first)
     {
         string data = Directory.CreateDirectory(Path.Combine(folder, "mods", "evrybuildsync")).FullName;
         var game = mods.ById(id)!;
         File.WriteAllText(Path.Combine(data, "modded.json"),
-            """{"format":1,"changed":{"modifiers":{"ID":{"hash":HASH,"name":"","domain":1,"type":1,"level":1,"group":"","stats":[["STAT",VALUE]]}}}}"""
-                .Replace("ID", id).Replace("HASH", game.Hash.ToString()).Replace("STAT", game.Stats[0].Id).Replace("VALUE", stat));
-        ItemMod[] affixes = [new(ModSection.Explicit, game.Hash, [value])];
-        return PathOfBuildingItems.Shows([new(ModSection.Explicit, line)], id, [value], affixes, new ItemCatalog(folder, ModdedMods.Load(folder)));
+            """{"format":1,"changed":{"modifiers":{"ID":{"hash":HASH,"name":"","domain":1,"type":1,"level":1,"group":"","stats":[FIRST["STAT",VALUE]]}}}}"""
+                .Replace("ID", id).Replace("HASH", game.Hash.ToString()).Replace("STAT", game.Stats[^1].Id)
+                .Replace("FIRST", string.Concat(first.Select((v, i) => $"[\"{game.Stats[i].Id}\",{v}],"))).Replace("VALUE", stat));
+        ItemMod[] affixes = [new(ModSection.Explicit, game.Hash, [.. first, value])];
+        return PathOfBuildingItems.Shows([new(ModSection.Explicit, line)], id, [.. first, value], affixes, new ItemCatalog(folder, ModdedMods.Load(folder)));
     }
 
     [Fact]

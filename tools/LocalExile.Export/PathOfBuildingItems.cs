@@ -618,9 +618,11 @@ static class PathOfBuildingItems
         }
         // The game's text doesn't have it: all there is to go by is the numbers.
         var shown = lines.SelectMany(l => ModText.Numbers(l.Text)).Select(Math.Abs).ToHashSet();
-        var stats = catalog.Mods.ById(id)?.Stats;
-        return Enumerable.Range(0, values.Count).All(i => Math.Abs((long)values[i]) <= 1 || shown.Contains(Math.Abs((double)values[i]))
-            || i < stats?.Count && shown.Any(n => ModText.Shows(stats[i].Id, values[i], n)));
+        IReadOnlyList<ModCatalog.ModStat> stats = catalog.Mods.ById(id)?.Stats ?? [], before = catalog.GameMods.ById(id)?.Stats ?? [];
+        // Nor does every text have what the server didn't change, such as a radius.
+        bool Unchanged(int i) => i < stats.Count && i < before.Count && stats[i] == before[i] && stats[i].Min == stats[i].Max;
+        return Enumerable.Range(0, values.Count).All(i => Unchanged(i) || Math.Abs((long)values[i]) <= 1 || shown.Contains(Math.Abs((double)values[i]))
+            || i < stats.Count && shown.Any(n => ModText.Shows(stats[i].Id, values[i], n)));
 
         bool Fits(ModText.Reading text)
         {

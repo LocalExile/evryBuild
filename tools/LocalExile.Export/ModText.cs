@@ -218,7 +218,9 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
         static int? Whole(double value) => Math.Round(value, MidpointRounding.AwayFromZero) is >= int.MinValue and <= int.MaxValue and var whole ? (int)whole : null;
         // Texts have one decimal or more in larger units, and both the range and the roll in it are rounded.
         static double Within(double scale) => Math.Abs(scale) > 1 + 1e-6 ? Math.Abs(scale) * 0.0999 : 0;
-        static double Off((double Per, double Near) unit) => Math.Max(Within(unit.Per), unit.Per * unit.Near);
+        // For a roll of the server where the game has one number: the range and the roll in it are rounded to the decimals of the
+        // text, which are two where the game doesn't round. Seconds have fewer on an item.
+        static double Off((double Per, double Near) unit) => unit.Per * (unit.Near > 1e-5 ? 2 * unit.Near : unit.Per > 100 ? 0.0999 : 0.01) + 0.5;
         // A displayed range equal to the stat's, or its negative ("reduced" shows a negative stat as a positive number).
         for (int s = 0; s < values.Length; s++)
         {
@@ -248,7 +250,7 @@ sealed class ModText(IReadOnlyDictionary<string, string[]> entries)
                 && Unit(stat.Id, stat.Max, tokens[token].High) is { } high && low == high)
             {
                 scale = low.Per * Math.Sign(stat.Min) * Math.Sign(tokens[token].Low);
-                (result, precision[s]) = (scale * numbers[token], Off(low));
+                (result, precision[s]) = (scale * numbers[token], Math.Max(Within(low.Per), low.Per * low.Near));
             }
             if (Whole(result) is not { } value) return null;
             values[s] = value; free.Remove(token);
